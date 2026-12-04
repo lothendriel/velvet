@@ -9,12 +9,14 @@ A creator post that is either free (public plaintext) or locked (NIP-44 encrypte
 - **Kind:** `35421` (addressable, `30000 <= kind < 40000`)
 - **Identity:** `pubkey` + `kind` + `d` tag. Editing a post republishes with the same `d`.
 - **content:**
-  - `access=free`: plaintext post body.
-  - `access=locked`: NIP-44 ciphertext encrypted to the author's own pubkey.
+  - `access=free`: plaintext post body. Media is listed in public `imeta` tags.
+  - `access=locked`: NIP-44 ciphertext encrypted to the author's own pubkey. The plaintext is a JSON object `{"body": string, "media": [{"url": string, "mime"?: string, "sha256"?: string}]}`. Locked media never appears in public tags.
 - **Tags:**
   - `d` (required): unique post identifier.
   - `access` (required): `free` or `locked`.
+  - `price` (required when `access=locked`): `["price", "<sats>", "sat"]`, a whole number from 1 to 1,000,000.
   - `title` (optional): short headline.
+  - `imeta` (free posts only, optional): NIP-92 media descriptors with `url`, `m`, and `x`.
   - `alt` (required by NIP-31): human-readable description.
 
 ### Access model (current stage)

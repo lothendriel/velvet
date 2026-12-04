@@ -594,3 +594,17 @@
 .velvet-post-locked strong { color:var(--foreground); font-size:12px; }
 .velvet-post-locked span { font-size:11px; }
 .velvet-post-body { margin:0; color:var(--foreground); font-size:12px; line-height:1.7; white-space:pre-wrap; overflow-wrap:anywhere; }
+
+/* Composer tools, media, and price */
+.velvet-tools { display:flex; align-items:center; gap:4px; margin-top:4px; }
+.velvet-uploading { color:var(--muted-foreground); font-size:11px; margin-left:4px; }
+.velvet-emoji-panel { width:auto; padding:8px; }
+.velvet-emoji-grid { display:grid; grid-template-columns:repeat(8,1fr); gap:2px; }
+.velvet-emoji-button { width:32px; height:32px; border-radius:6px; font-size:18px; line-height:1; background:transparent; border:0; cursor:pointer; }
+.velvet-emoji-button:hover,.velvet-emoji-button:focus-visible { background:var(--border); outline:none; }
+.velvet-attachments { display:flex; flex-direction:column; gap:6px; margin:0; padding:0; list-style:none; }
+.velvet-attachment { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; border:1px solid var(--border); border-radius:8px; color:var(--foreground); font-size:11px; }
+.velvet-field small { display:block; color:var(--muted-foreground); font-size:11px; }
+.velvet-field input[aria-invalid="true"] { border-color:var(--destructive, #e5484d); }
+.velvet-media-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:8px; }
+.velvet-media-item { width:100%; height:auto; border-radius:8px; object-fit:cover; background:var(--border); }
