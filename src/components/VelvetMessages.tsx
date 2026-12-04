@@ -31,6 +31,9 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
 
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  // Set after a payment until the fan's block is re-read from the relays, so the button keeps
+  // "Checking…" instead of falling back to the pay label while the new block is still unseen.
+  const [confirmingBlock, setConfirmingBlock] = useState(false);
   const [sent, setSent] = useState(false);
   const [invoice, setInvoice] = useState<string | null>(null);
   const [qrUrl, setQrUrl] = useState('');
@@ -62,7 +65,7 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   // Until the price and the fan's block are both known, the composer cannot decide whether a send is free.
   // Keep it disabled rather than guessing, so a click during load can never skip payment.
   // An error on the block check counts as "known": the fan then gets the pay path, never a free send.
-  const stateReady = price.isSuccess && (!isPaid || fanBlock.isSuccess || fanBlock.isError);
+  const stateReady = price.isSuccess && (!isPaid || fanBlock.isSuccess || fanBlock.isError) && !confirmingBlock;
   // While a payment is pending, send is blocked, so a second click cannot create a second invoice.
   const canSend = text.trim().length > 0 && !busy && !pending && stateReady;
   const remaining = fanBlock.data?.active?.remaining;
@@ -114,6 +117,13 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
         }
         clearPendingPayment(fanPubkey, pubkey);
         finish();
+        // The block is new, so re-read it before the button leaves "Checking…" for the pay label again.
+        setConfirmingBlock(true);
+        try {
+          await fanBlock.refetch();
+        } finally {
+          setConfirmingBlock(false);
+        }
         return;
       }
 
@@ -148,6 +158,12 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
       setPreimageText('');
       setPreimageError('');
       finish();
+      setConfirmingBlock(true);
+      try {
+        await fanBlock.refetch();
+      } finally {
+        setConfirmingBlock(false);
+      }
     } catch (error) {
       toast({ title: 'Message not sent', description: error instanceof Error ? error.message : 'Unknown error', variant: 'destructive' });
     } finally {
