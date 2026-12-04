@@ -54,8 +54,8 @@ export function MessagesPage() {
         ) : threads.length === 0 ? (
           <div className="profile-empty"><Lock size={20} /><strong>No messages yet</strong><span>Messages from fans appear here once they have paid to message you.</span></div>
         ) : (
-          <div className="grid items-start gap-4 md:grid-cols-[minmax(0,260px)_1fr]">
-            <div className="md:sticky md:top-20">
+          <div className="grid items-start gap-4 md:h-[calc(100dvh-10rem)] md:grid-cols-[minmax(0,260px)_1fr]">
+            <div className="md:sticky md:top-20 md:h-full md:overflow-y-auto">
               <ThreadList threads={threads} activePeer={active?.peer} onSelect={(peer) => setParams({ with: peer })} />
             </div>
             {active && <ThreadView key={active.peer} thread={active} />}
@@ -126,16 +126,18 @@ function ThreadView({ thread }: { thread: Thread }) {
   };
 
   return (
-    <section className="grid gap-3" aria-labelledby="thread-title">
-      <div className="flex items-center justify-between gap-2">
+    <section className="flex min-h-0 flex-col gap-3 md:h-full" aria-labelledby="thread-title">
+      <div className="flex shrink-0 items-center justify-between gap-2">
         <h2 id="thread-title" className="text-base font-semibold"><PeerName pubkey={thread.peer} /></h2>
         <Link className="text-xs text-muted-foreground" to={`/${npub}`}>View profile</Link>
       </div>
-      <ol className="grid gap-2" aria-label="Messages">
+      {/* Only the messages scroll. The reply box below stays in place. */}
+      <ol className="grid min-h-0 flex-1 content-start gap-2 overflow-y-auto pr-1" aria-label="Messages">
         {thread.messages.map((message) => (
           <MessageBubble key={message.id} message={message} mine={message.pubkey === user?.pubkey} />
         ))}
       </ol>
+      <div className="shrink-0">
       {/* Fans reply through the paid composer, so the block rule applies. Creators reply freely. */}
       {isFan ? <MessageCreatorPanel pubkey={thread.peer} /> : (
         <div className="grid gap-2">
@@ -154,6 +156,7 @@ function ThreadView({ thread }: { thread: Thread }) {
           </div>
         </div>
       )}
+      </div>
     </section>
   );
 }
