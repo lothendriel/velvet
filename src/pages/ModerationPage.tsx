@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, EyeOff, ShieldCheck } from 'lucide-react';
+import { EyeOff, ShieldCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useSeoMeta } from '@unhead/react';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
@@ -125,12 +125,7 @@ export function ModerationPage() {
   };
 
   return (
-    <main className="profile-page velvet-app">
-      <header className="profile-topbar">
-        <Link className="profile-back" to="/"><ArrowLeft size={17} /> Velvet</Link>
-        <span className="profile-top-brand">Moderation</span>
-        <div className="profile-top-actions"><Link className="profile-home" to="/">Home</Link></div>
-      </header>
+    <main className="profile-page">
       <div className="profile-content">
         <section className="profile-hero guidelines-hero">
           <span className="eyebrow"><ShieldCheck size={13} /> MODERATORS ONLY</span>

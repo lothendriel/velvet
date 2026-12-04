@@ -1,7 +1,7 @@
 import { useNostr } from '@nostrify/react';
 import type { NostrEvent } from '@nostrify/nostrify';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, BadgeCheck, ShieldCheck, Users } from 'lucide-react';
+import { ArrowRight, BadgeCheck, ShieldCheck, Users } from 'lucide-react';
 import { nip19 } from 'nostr-tools';
 import { Link } from 'react-router-dom';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
@@ -51,8 +51,7 @@ export function CreatorDirectoryPage() {
 
 
   return (
-    <main className="profile-page velvet-app">
-      <header className="profile-topbar"><Link className="profile-back" to="/"><ArrowLeft size={17} /> Velvet</Link><span className="profile-top-brand">Creator directory</span><span className="directory-top-actions">{user && <Link className="profile-home" to={`/${nip19.npubEncode(user.pubkey)}`}>My profile</Link>}</span></header>
+    <main className="profile-page">
       <div className="profile-content">
         <header className="directory-page-heading"><span className="eyebrow">A COMMUNITY BY CHOICE</span><h1>Meet the creators.</h1><p>People here chose to identify as adult creators on Nostr. Profiles are self-identified, not verified.</p></header>
         {!user && <div className="directory-optin-card"><div><strong>Creator in the adult industry?</strong><p>Sign in, open your profile, and opt in to appear in the public directory.</p></div><Link className="secondary-button" to="/">Join Velvet <ArrowRight size={14} /></Link></div>}

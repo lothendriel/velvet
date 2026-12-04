@@ -1,13 +1,14 @@
 import { useState } from 'react';
+import { useOutletContext, useSearchParams } from 'react-router-dom';
 import { useSeoMeta } from '@unhead/react';
-import { useQuery } from '@tanstack/react-query';
 import { useNostr } from '@nostrify/react';
 import {
-  ArrowDownRight, ArrowRight, Bell, Compass, LockKeyhole, Menu, Radio,
-  Search, ShieldCheck, Users, Wallet, X,
+  ArrowDownRight, ArrowRight, Compass, LockKeyhole, Radio,
+  ShieldCheck, Users, Wallet,
 } from 'lucide-react';
-import { LoginArea } from '@/components/auth/LoginArea';
+import type { VelvetLayoutContext } from '@/components/VelvetLayout';
 import { useVelvetFeed, VelvetPostCard } from '@/components/VelvetPosts';
+import { confirmAge, useAgeConfirmed } from '@/lib/velvetAgeGate';
 import { useVelvetHidden } from '@/hooks/useVelvetHidden';
 import { useApprovedCreators } from '@/hooks/useApprovedCreators';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
@@ -38,11 +39,10 @@ function AgeGate({ onEnter }: { onEnter: () => void }) {
 
 const Index = () => {
   useSeoMeta({ title: 'Velvet — a creator-first Nostr community', description: 'A more human corner of the internet for adult creators, performers, and the people who support them. Independent by nature, powered by Nostr.' });
-  const [entered, setEntered] = useState(() => {
-    try { return sessionStorage.getItem('velvet-age-confirmed') === 'yes'; } catch { return false; }
-  });
-  const [search, setSearch] = useState('');
-  const [mobileNav, setMobileNav] = useState(false);
+  const entered = useAgeConfirmed();
+  const [searchParams] = useSearchParams();
+  const search = searchParams.get('q') ?? '';
+  const { mobileNav, setMobileNav } = useOutletContext<VelvetLayoutContext>();
   const { nostr } = useNostr();
   const { user } = useCurrentUser();
   const feed = useVelvetFeed();
@@ -58,22 +58,10 @@ const Index = () => {
     .filter((post) => !search || `${post.title} ${post.body ?? ''}`.toLowerCase().includes(search.toLowerCase()))
     .slice(0, 30);
 
-  const enter = () => {
-    try { sessionStorage.setItem('velvet-age-confirmed', 'yes'); } catch { /* Session storage may be unavailable. */ }
-    setEntered(true);
-  };
-
-  if (!entered) return <AgeGate onEnter={enter} />;
+  if (!entered) return <AgeGate onEnter={confirmAge} />;
 
   return (
-    <div className="velvet-app">
-      <header className="topbar">
-        <button className="icon-button mobile-menu" aria-label="Open menu" onClick={() => setMobileNav(!mobileNav)}>{mobileNav ? <X size={20} /> : <Menu size={20} />}</button>
-        <a href="/" className="brand-lockup"><span className="brand-mark">v.</span><span>velvet<span className="brand-dot">.</span></span></a>
-        <div className="top-search"><Search size={17} /><input aria-label="Search Velvet" placeholder="Search creator posts…" value={search} onChange={(event) => setSearch(event.target.value)} /><kbd>⌘ K</kbd></div>
-        <div className="top-actions"><button className="icon-button" aria-label="Notifications"><Bell size={19} /><i /></button><LoginArea className="login-area" /></div>
-      </header>
-
+    <>
       <div className="app-layout">
         <aside className={`left-sidebar ${mobileNav ? 'sidebar-open' : ''}`}>
           <nav className="main-nav" aria-label="Main navigation">
@@ -106,7 +94,7 @@ const Index = () => {
           <footer className="right-footer"><a href="#community">About</a><a href="#safety">Privacy</a><Link to="/guidelines">Guidelines</Link><span>Independent by nature. <span className="purple-dot">●</span></span></footer>
         </aside>
       </div>
-    </div>
+    </>
   );
 };
 

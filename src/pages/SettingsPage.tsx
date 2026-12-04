@@ -1,5 +1,5 @@
 import { useSeoMeta } from '@unhead/react';
-import { ArrowLeft, Globe, Wallet } from 'lucide-react';
+import { Globe, Wallet } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { BlossomServerEditor } from '@/components/BlossomServerEditor';
 import { VelvetRelayChooser } from '@/components/VelvetRelayChooser';
@@ -35,11 +35,7 @@ export function SettingsPage() {
   useSeoMeta({ title: 'Settings — Velvet', description: 'Your Velvet account settings.' });
 
   return (
-    <main className="profile-page velvet-app">
-      <header className="profile-topbar">
-        <Link className="profile-back" to="/"><ArrowLeft size={17} /> Velvet</Link>
-        <span className="profile-top-brand">Settings</span>
-      </header>
+    <main className="profile-page">
 
       <div className="profile-content settings-content">
         <header className="directory-page-heading">

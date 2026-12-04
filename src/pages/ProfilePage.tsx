@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNostr } from '@nostrify/react';
 import type { NostrEvent } from '@nostrify/nostrify';
 import { useSeoMeta } from '@unhead/react';
-import { ArrowLeft, ArrowRight, BadgeCheck, Camera, Heart, Image, Radio, ShieldCheck, Video } from 'lucide-react';
+import { ArrowRight, BadgeCheck, Camera, Heart, Image, Radio, ShieldCheck, Video } from 'lucide-react';
 import { nip19 } from 'nostr-tools';
 import { Link } from 'react-router-dom';
 import { useAuthor } from '@/hooks/useAuthor';
@@ -77,8 +77,7 @@ function FavoriteCard({ pubkey, event }: { pubkey: string; event: NostrEvent | u
 
 function ProfileShell({ children }: { children: React.ReactNode }) {
   return (
-    <main className="profile-page velvet-app">
-      <header className="profile-topbar"><Link className="profile-back" to="/"><ArrowLeft size={17} /> Velvet</Link><span className="profile-top-brand">Creator community</span><div className="profile-top-actions"><Link className="profile-home" to="/">Home</Link></div></header>
+    <main className="profile-page">
       <div className="profile-content">{children}</div>
       <footer className="profile-footer"><Link to="/">Velvet</Link><span>Independent by nature · Built on Nostr</span><a href="https://shakespeare.diy" target="_blank" rel="noreferrer">Vibed with Shakespeare</a></footer>
     </main>

@@ -1,4 +1,4 @@
-import { ArrowLeft, BadgeCheck, Eye, LockKeyhole, ShieldCheck, Trash2, UserCheck } from 'lucide-react';
+import { BadgeCheck, Eye, LockKeyhole, ShieldCheck, Trash2, UserCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useSeoMeta } from '@unhead/react';
 
@@ -60,12 +60,7 @@ export default function GuidelinesPage() {
   });
 
   return (
-    <main className="profile-page velvet-app">
-      <header className="profile-topbar">
-        <Link className="profile-back" to="/"><ArrowLeft size={17} /> Velvet</Link>
-        <span className="profile-top-brand">Community guidelines</span>
-        <div className="profile-top-actions"><Link className="profile-home" to="/">Home</Link></div>
-      </header>
+    <main className="profile-page">
 
       <div className="profile-content">
         <section className="profile-hero guidelines-hero">
