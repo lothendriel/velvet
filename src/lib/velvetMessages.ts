@@ -36,6 +36,28 @@ export const VELVET_RECEIPT_TAG = 'velvet-receipt';
 export const VELVET_BLOCK_TAG = 'velvet-block';
 export const VELVET_INVOICE_TAG = 'velvet-invoice';
 export const VELVET_PREIMAGE_TAG = 'velvet-preimage';
+/**
+ * The Lightning service's LUD-21 verify URL for the proof's invoice. The sender supplies it, so it is
+ * only trusted when it is on the creator's own LNURL host (see pinnedVerifyUrl).
+ */
+export const VELVET_VERIFY_TAG = 'velvet-verify';
+
+/**
+ * Accept a verify URL only when it is HTTPS and on the same host as the creator's LNURL callback.
+ * Without this, a fan could point the check at a server they control, or at another invoice on
+ * some other host, and the "settled" answer would prove nothing about this payment.
+ */
+export function pinnedVerifyUrl(verify: string | undefined, callback: string): string | undefined {
+  if (!verify) return undefined;
+  try {
+    const url = new URL(verify);
+    const base = new URL(callback);
+    if (url.protocol !== 'https:' || url.host !== base.host) return undefined;
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
 
 /** Fan messages one paid block covers. Creator replies do not count. */
 export const MESSAGE_BLOCK_SIZE = 10;
@@ -141,7 +163,9 @@ export function blockFromProof(
   const block = rumor.tags.find(([n]) => n === VELVET_BLOCK_TAG)?.[1]?.toLowerCase();
   const invoice = rumor.tags.find(([n]) => n === VELVET_INVOICE_TAG)?.[1];
   const preimage = rumor.tags.find(([n]) => n === VELVET_PREIMAGE_TAG)?.[1]?.toLowerCase();
-  if (!block || !invoice || !preimage) return undefined;
+  // A proof without a verify URL can never be settlement-checked, so it never opens a block.
+  const verify = rumor.tags.find(([n]) => n === VELVET_VERIFY_TAG)?.[1];
+  if (!block || !invoice || !preimage || !verify) return undefined;
   if (!/^[0-9a-f]{64}$/.test(preimage)) return undefined;
   let decoded: ReturnType<typeof decode>;
   try {
@@ -244,7 +268,7 @@ export function buildRumor(options: {
   content: string;
   receiptId?: string;
   /** Proof for a new block: the invoice, its payment hash, and the wallet's preimage. Only on a block's first message. */
-  proof?: { invoice: string; paymentHash: string; preimage: string };
+  proof?: { invoice: string; paymentHash: string; preimage: string; verifyUrl: string };
   createdAt?: number;
 }): ChatRumor {
   // Tags are encrypted inside the gift wrap. The client tag marks the message as sent on Velvet.
@@ -254,6 +278,7 @@ export function buildRumor(options: {
     tags.push([VELVET_BLOCK_TAG, options.proof.paymentHash]);
     tags.push([VELVET_INVOICE_TAG, options.proof.invoice]);
     tags.push([VELVET_PREIMAGE_TAG, options.proof.preimage]);
+    tags.push([VELVET_VERIFY_TAG, options.proof.verifyUrl]);
   }
   const base = {
     kind: 14 as const,

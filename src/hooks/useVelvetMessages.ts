@@ -4,8 +4,8 @@ import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useNostrPublish } from '@/hooks/useNostrPublish';
 import { decodeBolt11, invoiceCommitsTo } from '@/lib/bolt11';
 import { resolveLnurlPay } from '@/lib/lnurlPay';
-import { fetchCreatorLightning } from '@/lib/velvetPayment';
-import { VELVET_INVOICE_TAG } from '@/lib/velvetMessages';
+import { fetchCreatorLightning, invoiceSettled } from '@/lib/velvetPayment';
+import { VELVET_INVOICE_TAG, VELVET_VERIFY_TAG, pinnedVerifyUrl } from '@/lib/velvetMessages';
 import {
   VELVET_MESSAGE_PRICE_D,
   VELVET_MESSAGE_PRICE_KIND,
@@ -109,14 +109,19 @@ async function makeBlockChecker(
   signal: AbortSignal,
 ): Promise<(rumor: ChatRumor) => Promise<{ key: string; startedAt: number } | undefined>> {
   let metadata: string | undefined;
+  let callback: string | undefined;
   try {
     const lightning = await fetchCreatorLightning(nostr, creator, signal);
-    metadata = (await resolveLnurlPay(lightning, signal)).metadata;
+    const params = await resolveLnurlPay(lightning, signal);
+    metadata = params.metadata;
+    callback = params.callback;
   } catch {
     metadata = undefined;
   }
+  // Settled results are cached per payment hash for this session, so each invoice is checked once.
+  const settledCache = new Map<string, Promise<boolean>>();
   return async (rumor) => {
-    if (!metadata) return undefined;
+    if (!metadata || !callback) return undefined;
     const proof = blockFromProof(rumor, { priceSats }, decodeBolt11);
     if (!proof) return undefined;
     // A malformed invoice must reject this one message, not abort the whole inbox.
@@ -127,6 +132,16 @@ async function makeBlockChecker(
     } catch {
       return undefined;
     }
+    // The payment must be settled according to the creator's own Lightning service. The verify URL
+    // comes from the fan, so it is only used when it is pinned to the creator's LNURL host.
+    const verifyUrl = pinnedVerifyUrl(rumor.tags.find(([n]) => n === VELVET_VERIFY_TAG)?.[1], callback);
+    if (!verifyUrl) return undefined;
+    let settled = settledCache.get(proof.key);
+    if (!settled) {
+      settled = invoiceSettled(verifyUrl);
+      settledCache.set(proof.key, settled);
+    }
+    if (!(await settled)) return undefined;
     return proof;
   };
 }
@@ -283,7 +298,7 @@ export function useSendMessage() {
   const { nostr } = useNostr();
   const { user } = useCurrentUser();
   const queryClient = useQueryClient();
-  return async (recipient: string, content: string, proof?: { invoice: string; paymentHash: string; preimage: string }) => {
+  return async (recipient: string, content: string, proof?: { invoice: string; paymentHash: string; preimage: string; verifyUrl: string }) => {
     if (!user?.signer.nip44) throw new Error('Log in with a signer that supports NIP-44 to send messages.');
     // A payment proof is attached only to the first message of a newly paid block.
     const rumor = buildRumor({ senderPubkey: user.pubkey, recipientPubkey: recipient, content, proof });

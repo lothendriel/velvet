@@ -35,7 +35,7 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const [qrUrl, setQrUrl] = useState('');
   const [copied, setCopied] = useState(false);
   // A payment waiting for its preimage. Kept so the fan can paste it in without paying twice.
-  const [pending, setPending] = useState<{ invoice: string; paymentHash: string; body: string; amount: number } | undefined>();
+  const [pending, setPending] = useState<{ invoice: string; paymentHash: string; verifyUrl: string; body: string; amount: number } | undefined>();
   const [preimageText, setPreimageText] = useState('');
   const [preimageError, setPreimageError] = useState('');
 
@@ -87,7 +87,7 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
         result = await payWithWebLN(webln, invoice.invoice).catch(() => undefined);
       }
       if (result?.preimage && isValidProof(invoice.paymentHash, result.preimage)) {
-        await send(pubkey, body, { invoice: invoice.invoice, paymentHash: invoice.paymentHash, preimage: result.preimage });
+        await send(pubkey, body, { invoice: invoice.invoice, paymentHash: invoice.paymentHash, preimage: result.preimage, verifyUrl: invoice.verifyUrl });
         finish();
         return;
       }
@@ -95,7 +95,7 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
       // No wallet, or the wallet did not return a preimage: show the invoice and ask for the preimage.
       setInvoice(invoice.invoice);
       setQrUrl(await QRCode.toDataURL(invoice.invoice.toUpperCase(), { width: 240, margin: 1 }));
-      setPending({ invoice: invoice.invoice, paymentHash: invoice.paymentHash, body, amount: priceSats });
+      setPending({ invoice: invoice.invoice, paymentHash: invoice.paymentHash, verifyUrl: invoice.verifyUrl, body, amount: priceSats });
     } catch (error) {
       toast({ title: 'Message not sent', description: error instanceof Error ? error.message : 'Unknown error', variant: 'destructive' });
     } finally {
@@ -116,7 +116,7 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
     }
     setBusy(true);
     try {
-      await send(pubkey, pending.body, { invoice: pending.invoice, paymentHash: pending.paymentHash, preimage });
+      await send(pubkey, pending.body, { invoice: pending.invoice, paymentHash: pending.paymentHash, preimage, verifyUrl: pending.verifyUrl });
       setPending(undefined);
       setPreimageText('');
       setPreimageError('');

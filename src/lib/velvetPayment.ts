@@ -10,7 +10,7 @@ import type { NostrEvent, NostrSigner } from '@nostrify/nostrify';
 import type { WebLNProvider } from '@webbtc/webln-types';
 import { assertInvoiceAmount, invoiceCommitsTo } from '@/lib/bolt11';
 import { resolveLnurlPay } from '@/lib/lnurlPay';
-import { VELVET_PURPOSE_TAG } from '@/lib/velvetMessages';
+import { VELVET_PURPOSE_TAG, pinnedVerifyUrl } from '@/lib/velvetMessages';
 
 /**
  * Relays a creator's Lightning service is likely to publish receipts to, in addition to the fan's.
@@ -146,6 +146,8 @@ export interface PlainInvoice {
   /** Hex payment hash. SHA-256 of the preimage must equal this. */
   paymentHash: string;
   amountMsat: number;
+  /** LUD-21 verify URL, pinned to the creator's LNURL host. Required for a message payment. */
+  verifyUrl: string;
 }
 
 /**
@@ -169,7 +171,7 @@ export async function prepareMessageInvoice(req: { lud16?: string; lud06?: strin
   } catch {
     throw new Error("Could not reach this creator's Lightning service. Check your connection and try again.");
   }
-  const body = (await res.json()) as { pr?: unknown; reason?: unknown };
+  const body = (await res.json()) as { pr?: unknown; reason?: unknown; verify?: unknown };
   if (!res.ok) throw new Error(`Lightning service error: ${typeof body.reason === 'string' ? body.reason : res.status}`);
   if (typeof body.pr !== 'string') throw new Error('Lightning service did not return an invoice.');
 
@@ -181,17 +183,28 @@ export async function prepareMessageInvoice(req: { lud16?: string; lud06?: strin
     throw new Error('Lightning service returned an invoice that is not bound to this address. Payment cancelled.');
   }
   if (!decoded.paymentHash) throw new Error('Lightning service returned an invoice without a payment hash.');
-  return { invoice: body.pr, paymentHash: decoded.paymentHash.toLowerCase(), amountMsat };
+
+  // Messages need LUD-21 so the creator's client can confirm settlement. Without it, a proof cannot be checked.
+  const verifyUrl = typeof body.verify === 'string' ? pinnedVerifyUrl(body.verify, params.callback) : undefined;
+  if (!verifyUrl) {
+    throw new Error("This creator's Lightning service does not support payment checks, so messages cannot be paid for right now.");
+  }
+  return { invoice: body.pr, paymentHash: decoded.paymentHash.toLowerCase(), amountMsat, verifyUrl };
 }
 
-/** Check with the Lightning service whether an invoice has been paid (LUD-21).
- * Kept for tips' fallback; messages no longer use it.
+/**
+ * Check with the Lightning service whether an invoice has been paid (LUD-21). Returns true only
+ * when the service reports the invoice settled. Any failure counts as not settled.
  */
 export async function invoiceSettled(verifyUrl: string): Promise<boolean> {
-  const res = await fetch(verifyUrl);
-  if (!res.ok) return false;
-  const body = (await res.json()) as { settled?: unknown; status?: unknown };
-  return body.settled === true;
+  try {
+    const res = await fetch(verifyUrl, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return false;
+    const body = (await res.json()) as { settled?: unknown };
+    return body.settled === true;
+  } catch {
+    return false;
+  }
 }
 
 /**
