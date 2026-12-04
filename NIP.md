@@ -43,7 +43,7 @@ Gives one paid fan the content key of one locked post.
 - **content:** NIP-44 ciphertext from the author to the fan, containing the base64 content key.
 - **Issued by:** the author's client, after it sees a valid payment receipt (see below).
 
-## Payment proof
+## Payment proof for locked posts
 
 A fan unlocks a locked post by zapping the author exactly the post's price. Velvet does not offer plain Lightning payments for unlocks yet. Payment is proven by a NIP-57 zap receipt (kind 9735) that:
 
@@ -60,6 +60,54 @@ Velvet only grants access to a fan after a receipt like this exists. A post's co
 - Velvet shows only kind 35421 posts. It does not read or publish kind 1 notes.
 - Clients must ignore events where `d` is missing, `access` is not `free` or `locked`, or a locked post has no valid `price`.
 - Clients must trust only events whose author is the creator being viewed.
+
+## Pay-to-message
+
+A creator can charge fans for private messages. Fans pay for a **block** of messages. Creator replies are free and do not count toward a block.
+
+### Message price (kind 30078)
+
+- **Kind:** `30078` (addressable app data). Identity: `pubkey` + `kind` + `d`.
+- **Tags:**
+  - `d` (required): `velvet-message-price`.
+  - `price` (required): `["price", "<sats>", "sat"]`, the price of one block, a whole number from 1 to 100,000.
+  - `alt` (required): human-readable description.
+- **content:** empty.
+- A price the creator has not set means messages are free.
+
+### Block rule
+
+- A block holds **10** fan messages (`MESSAGE_BLOCK_SIZE`).
+- A block starts at the time of its payment, taken from the invoice's own timestamp, and lasts **30 days** (`MESSAGE_WINDOW_SECONDS`).
+- Messages are counted in time order. A message counts toward the newest block that started at or before it. A message outside that block's window, or after its 10 messages are used, is not covered.
+- A newer block replaces an older one, so unused messages in the old block are lost.
+- A message timestamped more than 5 minutes in the future is not covered.
+- Each payment counts as **one** block, keyed by its payment hash. Reusing the same payment cannot open a second block.
+
+### Payment proof in a message
+
+Messages are NIP-17 private messages (kind 14 rumor, sealed in kind 13, wrapped in kind 1059). Every Velvet message carries the tag `["client", "Velvet"]` inside the rumor, so other apps' messages are not shown.
+
+A fan's **first message in a new block** carries a payment proof, as tags inside the encrypted rumor:
+
+- `velvet-block`: the invoice's payment hash, hex.
+- `velvet-invoice`: the BOLT11 invoice.
+- `velvet-preimage`: the preimage, hex.
+
+The proof is valid only when all of these hold:
+
+1. The invoice decodes and charges exactly the block price in millisats (`price * 1000`). Amountless invoices are not valid.
+2. The invoice's payment hash equals `velvet-block`.
+3. SHA-256 of the preimage equals the payment hash. The preimage is known only to the wallet that paid, so the invoice alone is not a proof.
+4. The invoice carries a description hash equal to SHA-256 of the creator's LNURL-pay `metadata` string, which binds the invoice to the creator's Lightning address.
+
+The creator's client and the fan's client apply the same check, so both count blocks the same way. Messages without a valid proof do not open a block. A message inside an open block carries no proof.
+
+`velvet-receipt` may appear on a message as information only. Clients must not count it toward a block.
+
+### Lightning payment
+
+Message blocks are paid with a plain BOLT11 invoice from the creator's Lightning address (LUD-06), not a zap. Tips are zaps. A zap receipt for a tip never opens a block, because a message needs the preimage proof above.
 
 ## Known limits
 
