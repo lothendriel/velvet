@@ -3,20 +3,33 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNostr } from '@nostrify/react';
 import type { NostrEvent } from '@nostrify/nostrify';
 import { nip19 } from 'nostr-tools';
-import { ArrowRight, Eye, Image, ImagePlus, Link2, LockKeyhole, MessageCircle, Radio, Smile, Unlock, Video, X } from 'lucide-react';
+import { ArrowRight, Eye, Image, ImagePlus, Link2, LockKeyhole, MessageCircle, Radio, Smile, Trash2, Unlock, Video, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuthor } from '@/hooks/useAuthor';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useNostrPublish } from '@/hooks/useNostrPublish';
 import { useUploadFile } from '@/hooks/useUploadFile';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   MAX_PRICE_SATS,
   VELVET_POST_KIND,
   VELVET_VAULT_KIND,
   buildVaultTags,
+  buildRemovalTags,
   buildVelvetPostTags,
+  isRemovedPost,
   mediaFromUrl,
   type VelvetSection,
   isVelvetPost,
@@ -105,6 +118,7 @@ async function loadVelvetPosts(
   const events = await nostr.query([{ kinds: [VELVET_POST_KIND], ...filter }], { signal });
   const posts: VelvetPost[] = [];
   for (const event of newestPostEvents(events)) {
+    if (isRemovedPost(event)) continue;
     const parsed = parseVelvetPost(event);
     if (!parsed) continue;
     if (parsed.access === 'locked') {
@@ -241,6 +255,57 @@ function PostActions({ post }: { post: VelvetPost }) {
   );
 }
 
+/**
+ * Lets the creator remove a photo or video from Velvet. This publishes a removal
+ * marker with the same `d`, so the item disappears here. The original Nostr events
+ * are not deleted, and other clients may still show them.
+ */
+function RemoveMediaButton({ post }: { post: VelvetPost }) {
+  const [open, setOpen] = useState(false);
+  const [message, setMessage] = useState('');
+  const { mutateAsync: publish, isPending } = useNostrPublish();
+  const queryClient = useQueryClient();
+
+  const remove = async () => {
+    setMessage('');
+    try {
+      await publish({ kind: VELVET_POST_KIND, content: '', tags: buildRemovalTags({ id: post.id, section: post.section }) });
+      await queryClient.invalidateQueries({ queryKey: ['velvet-creator-posts', post.event.pubkey] });
+      await queryClient.invalidateQueries({ queryKey: ['velvet-home-feed'] });
+      setOpen(false);
+    } catch {
+      setMessage('Removal did not publish. Check your relay connection and try again.');
+    }
+  };
+
+  const noun = post.section === 'photos' ? 'photo' : 'video';
+
+  return (
+    <AlertDialog open={open} onOpenChange={(next) => { if (!isPending) setOpen(next); }}>
+      <AlertDialogTrigger asChild>
+        <button type="button" className="velvet-action velvet-action-danger" aria-label={`Remove this ${noun} from Velvet`}>
+          <Trash2 size={14} /> Remove from Velvet
+        </button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Remove this {noun} from Velvet?</AlertDialogTitle>
+          <AlertDialogDescription>
+            It will stop showing on your Velvet profile and in the feed. The original post stays on Nostr, and other apps may still show it. This cannot be undone from Velvet.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {message && <p className="error-message" role="alert">{message}</p>}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={isPending}>Cancel</AlertDialogCancel>
+          <AlertDialogAction disabled={isPending} onClick={(event) => { event.preventDefault(); void remove(); }}>
+            {isPending ? 'Removing…' : `Remove ${noun}`}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 /** One Velvet post card. Used on the home feed and on creator profiles. */
 export function VelvetPostCard({ post, showAuthor = false }: { post: VelvetPost; showAuthor?: boolean }) {
   const author = useAuthor(showAuthor ? post.event.pubkey : undefined);
@@ -284,6 +349,7 @@ export function VelvetPostCard({ post, showAuthor = false }: { post: VelvetPost;
         </>
       )}
       {post.access === 'locked' && !unlocked && !isAuthor && <UnlockButton post={post} />}
+      {isAuthor && post.section !== 'posts' && <div className="velvet-post-actions"><div className="velvet-action-row"><RemoveMediaButton post={post} /></div></div>}
       <PostActions post={post} />
     </article>
   );

@@ -603,6 +603,8 @@
 /* Composer tools, media, and price */
 .velvet-tools { display:flex; align-items:center; gap:4px; margin-top:4px; }
 .velvet-uploading { color:var(--muted-foreground); font-size:11px; margin-left:4px; }
+.velvet-action-danger { color:var(--destructive, #e5484d); }
+.velvet-action-danger:hover,.velvet-action-danger:focus-visible { color:var(--destructive, #e5484d); }
 .velvet-url-add { display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap; padding:12px; border:1px dashed var(--border); border-radius:10px; }
 .velvet-url-add .velvet-field { flex:1 1 240px; }
 .velvet-emoji-panel { width:auto; padding:8px; }

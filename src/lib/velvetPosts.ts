@@ -235,6 +235,28 @@ export function buildVelvetPostTags(options: {
   return tags;
 }
 
+/** True when a post's newest version is a removal marker. Velvet hides these posts. */
+export function isRemovedPost(event: NostrEvent): boolean {
+  return tagValue(event, 'removed') === 'true';
+}
+
+/**
+ * Build a removal marker for a gallery item. It replaces the item's newest version
+ * (same `d`, so the address is unchanged) with empty content and a `removed` tag.
+ * Velvet stops showing the item. Older copies may still exist on other relays and clients.
+ */
+export function buildRemovalTags(options: { id: string; section: VelvetSection }): string[][] {
+  return [
+    ['d', options.id],
+    ['access', 'free'],
+    ['section', options.section],
+    ['removed', 'true'],
+    ['content-warning', 'NSFW: adult content'],
+    ['client', 'Velvet'],
+    ['alt', 'Velvet creator media removed from Velvet.'],
+  ];
+}
+
 /** Build the tags for the author's private vault entry for a locked post. */
 export function buildVaultTags(postId: string): string[][] {
   return [

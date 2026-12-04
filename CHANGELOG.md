@@ -11,6 +11,9 @@ Dates are when the change landed in git.
 - **Header cleanup.** The profile name chip was removed and mobile header overflow was fixed.
 - **Browser extension login** was removed from the account menu. It remains available in the login flow.
 
+### Added
+- **Remove photos and videos from Velvet.** Creators can remove a gallery item from their profile and the feed. The original Nostr event is not deleted, and other apps may still show it.
+
 ### Changed
 - **Creator profile tabs.** Posts, Photos, Videos, and Live are now separate tabs. Each tab shows only its own content, and the selected tab is kept in the URL (for example `#photos`).
 
