@@ -333,7 +333,9 @@
 .profile-empty strong { color:var(--foreground); font-size:12px; }
 .profile-empty .secondary-button { margin-top:5px; }
 .creator-profile-tabs { display:flex; align-items:center; gap:6px; overflow:auto; padding:14px 3px; margin-top:12px; border-bottom:1px solid var(--border); scrollbar-width:none; }
-.creator-profile-tabs a { flex:0 0 auto; display:inline-flex; align-items:center; gap:7px; color:var(--muted-foreground); text-decoration:none; padding:8px 12px; border-radius:30px; font-size:10px; }
+.creator-profile-tabs button { flex:0 0 auto; display:inline-flex; align-items:center; gap:7px; color:var(--muted-foreground); background:transparent; border:0; cursor:pointer; padding:8px 12px; border-radius:30px; font:inherit; font-size:10px; }
+.creator-profile-tabs button:hover { color:var(--foreground); }
+.creator-profile-tabs button:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
 .creator-profile-tabs .creator-tab-active { color:var(--primary); background:var(--accent); font-weight:650; }
 .creator-post-list { display:flex; flex-direction:column; gap:10px; }
 .creator-post-card { padding:15px; border:1px solid var(--border); border-radius:10px; }

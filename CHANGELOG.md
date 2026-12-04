@@ -11,6 +11,9 @@ Dates are when the change landed in git.
 - **Header cleanup.** The profile name chip was removed and mobile header overflow was fixed.
 - **Browser extension login** was removed from the account menu. It remains available in the login flow.
 
+### Changed
+- **Creator profile tabs.** Posts, Photos, Videos, and Live are now separate tabs. Each tab shows only its own content, and the selected tab is kept in the URL (for example `#photos`).
+
 ### Added
 - **Photo and video galleries.** Creators can add photos and videos to their profile from the Photos and Videos sections. Each item can be free or locked with a price, the same as posts.
 - **Add gallery media from a link.** Photos and Videos can also take an https link to a file already hosted on a Blossom server. Links must end in a supported image or video extension.

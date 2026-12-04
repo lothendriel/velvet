@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNostr } from '@nostrify/react';
 import type { NostrEvent } from '@nostrify/nostrify';
@@ -23,6 +23,20 @@ function parseFavorites(event: NostrEvent | undefined, owner: string): string[] 
 
 interface ProfilePageProps {
   pubkey: string;
+}
+
+type CreatorTab = 'posts' | 'photos' | 'videos' | 'live';
+const CREATOR_TABS: { id: CreatorTab; label: string; icon: typeof Radio }[] = [
+  { id: 'posts', label: 'Posts', icon: Radio },
+  { id: 'photos', label: 'Photos', icon: Image },
+  { id: 'videos', label: 'Videos', icon: Video },
+  { id: 'live', label: 'Live', icon: Camera },
+];
+
+/** Read the creator tab from the URL hash (e.g. `#photos`). Unknown values fall back to Posts. */
+function tabFromHash(hash: string): CreatorTab {
+  const id = hash.replace(/^#/, '');
+  return CREATOR_TABS.some((tab) => tab.id === id) ? (id as CreatorTab) : 'posts';
 }
 
 function useCreatorRole(pubkey: string) {
@@ -81,6 +95,33 @@ export function ProfilePage({ pubkey }: ProfilePageProps) {
   const profileViewMode = isSiteOwner && isOwnProfile ? config.velvetProfileViewMode : 'automatic';
   const viewerPubkey = user?.pubkey;
   const [actionError, setActionError] = useState('');
+  const [creatorTab, setCreatorTab] = useState<CreatorTab>(() => tabFromHash(window.location.hash));
+
+  // Keep the tab in sync with the URL hash, so back/forward and shared links work.
+  useEffect(() => {
+    const onHashChange = () => setCreatorTab(tabFromHash(window.location.hash));
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const selectCreatorTab = (tab: CreatorTab) => {
+    setCreatorTab(tab);
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${tab}`);
+  };
+
+  const handleTabKey = (event: React.KeyboardEvent<HTMLButtonElement>, current: CreatorTab) => {
+    const index = CREATOR_TABS.findIndex((tab) => tab.id === current);
+    let next: number | undefined;
+    if (event.key === 'ArrowRight') next = (index + 1) % CREATOR_TABS.length;
+    else if (event.key === 'ArrowLeft') next = (index - 1 + CREATOR_TABS.length) % CREATOR_TABS.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = CREATOR_TABS.length - 1;
+    if (next === undefined) return;
+    event.preventDefault();
+    const tab = CREATOR_TABS[next].id;
+    selectCreatorTab(tab);
+    document.getElementById(`tab-${tab}`)?.focus();
+  };
 
   const roleQuery = useCreatorRole(pubkey);
   const isCreator = profileViewMode === 'automatic'
@@ -206,11 +247,19 @@ export function ProfilePage({ pubkey }: ProfilePageProps) {
       </section>
 
       {isCreator ? <>
-        <nav className="creator-profile-tabs" aria-label="Creator profile sections"><a className="creator-tab-active" href="#posts"><Radio size={15} /> Posts</a><a href="#gallery"><Image size={15} /> Photos</a><a href="#videos"><Video size={15} /> Videos</a><a href="#live"><Camera size={15} /> Live</a></nav>
-        <VelvetPostsSection pubkey={pubkey} displayName={displayName} canPost={isCreator} section="posts" />
-        <VelvetPostsSection pubkey={pubkey} displayName={displayName} canPost={isCreator} section="photos" />
-        <VelvetPostsSection pubkey={pubkey} displayName={displayName} canPost={isCreator} section="videos" />
-        <section className="profile-section" id="live"><div className="profile-section-heading"><div><span className="eyebrow">LIVE SHOWS</span><h2>Live</h2></div></div><div className="profile-empty"><Camera size={20} /><strong>Live show foundation</strong><span>Live activity announcements can use NIP-53. Streaming provider setup is a separate step.</span></div></section>
+        <div className="creator-profile-tabs" role="tablist" aria-label="Creator profile sections">
+          {CREATOR_TABS.map(({ id, label, icon: Icon }) => (
+            <button key={id} id={`tab-${id}`} type="button" role="tab" aria-selected={creatorTab === id} aria-controls={`panel-${id}`} tabIndex={creatorTab === id ? 0 : -1} className={creatorTab === id ? 'creator-tab-active' : undefined} onClick={() => selectCreatorTab(id)} onKeyDown={(event) => handleTabKey(event, id)}>
+              <Icon size={15} /> {label}
+            </button>
+          ))}
+        </div>
+        <div role="tabpanel" id={`panel-${creatorTab}`} aria-labelledby={`tab-${creatorTab}`}>
+        {creatorTab === 'posts' && <VelvetPostsSection pubkey={pubkey} displayName={displayName} canPost={isCreator} section="posts" />}
+        {creatorTab === 'photos' && <VelvetPostsSection pubkey={pubkey} displayName={displayName} canPost={isCreator} section="photos" />}
+        {creatorTab === 'videos' && <VelvetPostsSection pubkey={pubkey} displayName={displayName} canPost={isCreator} section="videos" />}
+        {creatorTab === 'live' && <section className="profile-section" id="live"><div className="profile-section-heading"><div><span className="eyebrow">LIVE SHOWS</span><h2>Live</h2></div></div><div className="profile-empty"><Camera size={20} /><strong>Live show foundation</strong><span>Live activity announcements can use NIP-53. Streaming provider setup is a separate step.</span></div></section>}
+        </div>
       </> : <section className="profile-section favorites-section"><div className="profile-section-heading"><div><span className="eyebrow">YOUR CREATOR LIST</span><h2>{isOwnProfile ? 'Favorite creators' : `${displayName}’s favorites`}</h2></div>{isOwnProfile && <span className="favorites-privacy"><ShieldCheck size={13} /> Public Nostr list</span>}</div>
         {profileFavoritesQuery.isPending || (profileFavoritePubkeys.length > 0 && favoritesProfilesQuery.isPending) ? <div className="profile-card-skeleton" /> : visibleFavoritePubkeys.length > 0 ? <><div className="favorite-grid">{visibleFavoritePubkeys.map((favoritePubkey) => <FavoriteCard key={favoritePubkey} pubkey={favoritePubkey} event={favoriteProfiles.get(favoritePubkey)} />)}</div>{profileFavoritePubkeys.length > visibleFavoritePubkeys.length && <p className="favorites-overflow">Showing first {visibleFavoritePubkeys.length} of {profileFavoritePubkeys.length} favorites.</p>}</> : <div className="profile-empty"><Heart size={20} /><strong>{isOwnProfile ? 'No favorite creators yet' : 'No public creator favorites'}</strong><span>{isOwnProfile ? 'Visit a creator profile and tap Favorite creator to add them here.' : 'This user has not shared any favorite creators.'}</span></div>}
       </section>}
