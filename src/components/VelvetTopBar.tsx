@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Bell, Mail, Menu, Search, X } from 'lucide-react';
+import { Mail, Menu, Search, X } from 'lucide-react';
+import { VelvetNotifications } from '@/components/VelvetNotifications';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { LoginArea } from '@/components/auth/LoginArea';
 import { useUnreadMessages } from '@/hooks/useUnreadMessages';
@@ -79,7 +80,7 @@ export function VelvetTopBar({ menuOpen, onMenuToggle }: VelvetTopBarProps) {
             </span>
           )}
         </Link>
-        <button type="button" className="icon-button" aria-label="Notifications"><Bell size={19} /><i /></button>
+        <VelvetNotifications />
         <LoginArea className="login-area" />
       </div>
     </header>

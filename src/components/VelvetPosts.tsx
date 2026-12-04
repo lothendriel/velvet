@@ -59,8 +59,8 @@ const EMOJI = [
   '🌹', '🍷', '🥂', '💎', '👑', '🎀', '📸', '🎥', '🔞', '👀',
 ];
 
-type ViewerNostr = ReturnType<typeof useNostr>['nostr'];
-type Viewer = ReturnType<typeof useCurrentUser>['user'];
+export type ViewerNostr = ReturnType<typeof useNostr>['nostr'];
+export type Viewer = ReturnType<typeof useCurrentUser>['user'];
 
 /** Keep only the newest version of each post (per author + d tag) from raw events. */
 function newestPostEvents(events: NostrEvent[]): NostrEvent[] {
@@ -113,7 +113,7 @@ async function fetchContentKey(
  * are returned with their body hidden, and are decrypted only for a viewer who
  * holds the content key.
  */
-async function loadVelvetPosts(
+export async function loadVelvetPosts(
   nostr: ViewerNostr,
   filter: { authors?: string[]; limit: number },
   signal: AbortSignal,

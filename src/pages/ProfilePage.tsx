@@ -10,6 +10,7 @@ import { useAuthor } from '@/hooks/useAuthor';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useAppContext } from '@/hooks/useAppContext';
 import { useNostrPublish } from '@/hooks/useNostrPublish';
+import { FAVORITES_LIST, parseFavorites } from '@/lib/velvetFavorites';
 import { ProfileAvatar } from '@/components/ProfileAvatar';
 import { VelvetPostsSection } from '@/components/VelvetPosts';
 
@@ -19,12 +20,7 @@ import { useCreatorApplication } from '@/hooks/useCreatorApplication';
 import { ReportButton } from '@/components/ReportButton';
 import { TipButton } from '@/components/VelvetTips';
 import { MessageCreatorPanel, MessagePriceEditor } from '@/components/VelvetMessages';
-const FAVORITES_LIST = 'velvet-favorite-creators';
 
-function parseFavorites(event: NostrEvent | undefined, owner: string): string[] {
-  if (!event || event.kind !== 30000 || event.pubkey !== owner || !event.tags.some(([name, value]) => name === 'd' && value === FAVORITES_LIST)) return [];
-  return Array.from(new Set(event.tags.filter(([name, value]) => name === 'p' && /^[0-9a-f]{64}$/i.test(value)).map(([, value]) => value)));
-}
 
 interface ProfilePageProps {
   pubkey: string;
