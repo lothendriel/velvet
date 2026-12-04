@@ -76,7 +76,12 @@ export function messageFeeFan(
     return undefined;
   }
   if (request.kind !== 9734) return undefined;
-  if (!request.tags.some(([n, v]) => n === VELVET_PURPOSE_TAG && v === VELVET_PURPOSE_MESSAGE)) return undefined;
+  // The purpose tag is the strongest signal, but some Lightning services rebuild the zap request
+  // and drop unknown tags. So the purpose tag is not required when the receipt is otherwise exact.
+  // A plain tip still cannot open a message: messages are only accepted for the exact block price
+  // and a receipt the creator's own service signed.
+  const purpose = request.tags.find(([n]) => n === VELVET_PURPOSE_TAG)?.[1];
+  if (purpose !== undefined && purpose !== VELVET_PURPOSE_MESSAGE) return undefined;
   if (!request.tags.some(([n, v]) => n === 'p' && v === options.creatorPubkey)) return undefined;
   if (Number(request.tags.find(([n]) => n === 'amount')?.[1]) !== options.priceSats * 1000) return undefined;
   return request.pubkey;

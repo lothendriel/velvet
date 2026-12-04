@@ -267,7 +267,15 @@ async function findReceipt(
 ): Promise<string | undefined> {
   const signal = AbortSignal.timeout(8000);
   // Read from the fan's relays and Velvet's defaults, so a receipt is found even if one relay is down.
-  const receipts = await nostr.group(RECEIPT_RELAYS).query([{ kinds: [9735], '#p': [creator], limit: 100 }], { signal });
+  // Search both the receipt relays and the app's default pool, and merge by id. A receipt published
+  // to any relay we read is then visible.
+  const filter = [{ kinds: [9735], '#p': [creator], limit: 500 }];
+  const [fromGroup, fromPool] = await Promise.all([
+    nostr.group(RECEIPT_RELAYS).query(filter, { signal }).catch(() => []),
+    nostr.query(filter, { signal }).catch(() => []),
+  ]);
+  const byId = new Map([...fromGroup, ...fromPool].map((receipt) => [receipt.id, receipt]));
+  const receipts = Array.from(byId.values());
   const serviceKey = await authorServicePubkey(nostr, creator, signal);
   console.info(`Velvet: found ${receipts.length} receipt(s) for creator; service key ${serviceKey ? serviceKey.slice(0, 8) + '…' : 'MISSING'}`);
   if (!serviceKey) return undefined;
