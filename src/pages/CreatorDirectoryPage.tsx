@@ -15,36 +15,29 @@ export function CreatorDirectoryPage() {
   const { user } = useCurrentUser();
   const hidden = useVelvetHidden();
   const approved = useApprovedCreators();
+  const approvedSet = approved.data;
+  const approvedKey = approvedSet ? Array.from(approvedSet).sort().join(',') : '';
   const directoryQuery = useQuery({
-    queryKey: ['velvet-public-creators'],
+    queryKey: ['velvet-public-creators', approvedKey],
     queryFn: async ({ signal }) => {
-      const recent = await nostr.query([{ kinds: [30000], '#d': [CREATOR_LIST], limit: 2000 }], { signal });
-      const owners = Array.from(new Set(recent.filter((event) => event.kind === 30000 && event.tags.some(([name, value]) => name === 'd' && value === CREATOR_LIST)).map((event) => event.pubkey)));
-      const latestByOwner = new Map<string, NostrEvent>();
-      for (let start = 0; start < owners.length; start += 100) {
-        const chunk = owners.slice(start, start + 100);
-        const lists = await nostr.query(chunk.map((author) => ({ kinds: [30000], authors: [author], '#d': [CREATOR_LIST], limit: 10 })), { signal });
-        for (const event of lists) {
-          if (event.kind !== 30000 || !chunk.includes(event.pubkey) || !event.tags.some(([name, value]) => name === 'd' && value === CREATOR_LIST)) continue;
-          const latest = latestByOwner.get(event.pubkey);
-          if (!latest || event.created_at > latest.created_at) latestByOwner.set(event.pubkey, event);
-        }
-      }
-      const members = Array.from(latestByOwner.values()).filter((event) => event.tags.some(([name, value]) => name === 'p' && value === event.pubkey)).map((event) => event.pubkey);
-      if (!members.length) return [];
-      const metadataEvents = await nostr.query([{ kinds: [0], authors: members.slice(0, 100), limit: 100 }], { signal });
+      // Moderator approval (held by the Velvet API) decides who is listed. Relays only supply profile details.
+      const approvedPubkeys = Array.from(approvedSet ?? []);
+      if (!approvedPubkeys.length) return [];
+      const members = approvedPubkeys.slice(0, 100);
+      const metadataEvents = await nostr.query([{ kinds: [0], authors: members, limit: 100 }], { signal });
       const latestMetadata = new Map<string, NostrEvent>();
       for (const event of metadataEvents) {
         const previous = latestMetadata.get(event.pubkey);
         if (!previous || event.created_at > previous.created_at) latestMetadata.set(event.pubkey, event);
       }
-      return members.map((pubkey) => ({ pubkey, event: latestMetadata.get(pubkey) })).filter((entry): entry is { pubkey: string; event: NostrEvent } => Boolean(entry.event));
+      return members.map((pubkey) => ({ pubkey, event: latestMetadata.get(pubkey) }));
     },
+    enabled: approved.isSuccess,
     staleTime: 60_000,
     retry: 1,
   });
   // Only moderator-approved creators, and not hidden profiles, appear in the directory.
-  const visibleCreators = (directoryQuery.data ?? []).filter(({ pubkey }) => approved.data?.has(pubkey) && !hidden.data?.profiles.has(pubkey));
+  const visibleCreators = (directoryQuery.data ?? []).filter(({ pubkey }) => !hidden.data?.profiles.has(pubkey));
 
   const parseMetadata = (event: NostrEvent): Record<string, unknown> => {
     try {
@@ -64,7 +57,7 @@ export function CreatorDirectoryPage() {
         <header className="directory-page-heading"><span className="eyebrow">A COMMUNITY BY CHOICE</span><h1>Meet the creators.</h1><p>People here chose to identify as adult creators on Nostr. Profiles are self-identified, not verified.</p></header>
         {!user && <div className="directory-optin-card"><div><strong>Creator in the adult industry?</strong><p>Sign in, open your profile, and opt in to appear in the public directory.</p></div><Link className="secondary-button" to="/">Join Velvet <ArrowRight size={14} /></Link></div>}
         {directoryQuery.isPending ? <div className="favorite-grid">{Array.from({ length: 4 }, (_, index) => <div className="creator-directory-skeleton" key={index} />)}</div> : directoryQuery.isError ? <div className="profile-empty"><Users size={20} /><strong>Couldn’t load creators</strong><span>Try again when your relays are available.</span><button className="secondary-button" onClick={() => void directoryQuery.refetch()}>Retry</button></div> : visibleCreators.length ? <div className="public-creator-grid">{visibleCreators.map(({ pubkey, event }) => {
-          const profile = parseMetadata(event);
+          const profile = event ? parseMetadata(event) : {};
           const nameValue = profile.display_name || profile.name;
           const name = typeof nameValue === 'string' ? nameValue : `${pubkey.slice(0, 6)}…${pubkey.slice(-4)}`;
           const about = typeof profile.about === 'string' ? profile.about : '';

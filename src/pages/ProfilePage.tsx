@@ -143,8 +143,10 @@ export function ProfilePage({ pubkey }: ProfilePageProps) {
   // Automatic mode uses both. The creator preview mode is for the site owner's testing only.
   const isSelfDeclared = listIsSelfDeclared(roleQuery.data, CREATOR_LIST, pubkey);
   const isApproved = approvedQuery.data?.has(pubkey) ?? false;
+  // Approval by a moderator (held by the Velvet API) is the gate. The relay list is not required,
+  // so an approved creator still shows when relays are slow or missing their list.
   const isCreator = profileViewMode === 'automatic'
-    ? isSelfDeclared && isApproved
+    ? isApproved
     : profileViewMode === 'creator';
 
   const viewerFavoritesQuery = useQuery({

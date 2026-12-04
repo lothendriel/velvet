@@ -46,20 +46,10 @@ const Index = () => {
   const { nostr } = useNostr();
   const { user } = useCurrentUser();
   const feed = useVelvetFeed();
-  // Creator status check: a user can post only when their own Velvet creator list is opted in.
-  const ownCreatorQuery = useQuery({
-    queryKey: ['velvet-profile-role', user?.pubkey ?? ''],
-    queryFn: async ({ signal }) => {
-      if (!user) return undefined;
-      const events = await nostr.query([{ kinds: [30000], authors: [user.pubkey], '#d': ['velvet-adult-creators'], limit: 10 }], { signal });
-      return events.filter((event) => event.kind === 30000 && event.pubkey === user.pubkey && event.tags.some(([name, value]) => name === 'd' && value === 'velvet-adult-creators')).sort((a, b) => b.created_at - a.created_at)[0];
-    },
-    enabled: entered && Boolean(user),
-    staleTime: 60_000,
-  });
   const approvedCreators = useApprovedCreators();
   const isApprovedCreator = Boolean(user && approvedCreators.data?.has(user.pubkey));
-  const isCreatorUser = isApprovedCreator && Boolean(user && ownCreatorQuery.data?.kind === 30000 && ownCreatorQuery.data.pubkey === user.pubkey && ownCreatorQuery.data.tags.some(([name, value]) => name === 'd' && value === 'velvet-adult-creators') && ownCreatorQuery.data.tags.some(([name, value]) => name === 'p' && value === user.pubkey));
+  // Moderator approval is the gate for creator tools. The relay list is not required.
+  const isCreatorUser = isApprovedCreator;
 
   // useVelvetFeed already keeps only validated kind 35421 Velvet posts. Search filters on title and text.
   const hidden = useVelvetHidden();
