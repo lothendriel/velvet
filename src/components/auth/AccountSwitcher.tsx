@@ -1,4 +1,5 @@
-import { ChevronDown, LogOut, Settings, UserIcon, UserPlus } from 'lucide-react';
+import { ChevronDown, LogOut, Settings, ShieldCheck, UserIcon, UserPlus } from 'lucide-react';
+import { useIsModerator } from '@/hooks/useIsModerator';
 import { Link } from 'react-router-dom';
 import { nip19 } from 'nostr-tools';
 import {
@@ -18,6 +19,7 @@ interface AccountSwitcherProps {
 
 export function AccountSwitcher({ onAddAccountClick }: AccountSwitcherProps) {
   const { currentUser, otherUsers, isLoading, setLogin, removeLogin } = useLoggedInAccounts();
+  const isModerator = useIsModerator();
 
   if (!currentUser) return null;
 
@@ -106,6 +108,14 @@ export function AccountSwitcher({ onAddAccountClick }: AccountSwitcherProps) {
           );
         })}
         <DropdownMenuSeparator />
+        {isModerator && (
+          <DropdownMenuItem asChild className='flex items-center gap-2 cursor-pointer p-2 rounded-md'>
+            <Link to="/moderation">
+              <ShieldCheck className='w-4 h-4' />
+              <span>Moderation</span>
+            </Link>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem asChild className='flex items-center gap-2 cursor-pointer p-2 rounded-md'>
           <Link to="/settings">
             <Settings className='w-4 h-4' />

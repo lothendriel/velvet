@@ -12,6 +12,7 @@ Dates are when the change landed in git.
 - **Browser extension login** was removed from the account menu. It remains available in the login flow.
 
 ### Added
+- **Moderation link for moderators.** A Moderation item appears in the account menu only for moderators. The Worker decides who is a moderator (`/api/moderation/status`).
 - **Moderation.** Signed-in users can report a post or creator profile. Moderators see a report queue at `/moderation`, and can hide or unhide a post or profile or dismiss a report. Hidden items are removed from the home feed, creator profiles, and the creator directory. Moderation runs on a Cloudflare Worker with a D1 database (`worker/`). Every decision is kept in an audit log.
 - **Guidelines page** at `/guidelines`, linked from the home page's "Read our guidelines", the footer, the sidebar, and the mobile menu. It covers consent and age, labeling, paid content, respect, and removing content.
 - **Remove photos and videos from Velvet.** Creators can remove a gallery item from their profile and the feed. The original Nostr event is not deleted, and other apps may still show it.

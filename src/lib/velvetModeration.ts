@@ -69,6 +69,11 @@ export function submitReport(signer: NostrSigner, input: { targetType: 'post' | 
   return request<{ ok: boolean; duplicate?: boolean }>(signer, 'POST', '/api/reports', input);
 }
 
+/** Whether the signed-in account is a Velvet moderator. The Worker decides, not the browser. */
+export function fetchModeratorStatus(signer: NostrSigner): Promise<{ moderator: boolean }> {
+  return request(signer, 'GET', '/api/moderation/status');
+}
+
 export function fetchReportQueue(signer: NostrSigner): Promise<{ reports: ModerationReport[] }> {
   return request(signer, 'GET', '/api/moderation/queue');
 }

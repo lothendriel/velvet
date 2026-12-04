@@ -210,6 +210,12 @@ async function moderate(request: Request, env: Env, origin: string, url: URL): P
   return json({ ok: true }, 200, origin);
 }
 
+/** Signed-in: whether the caller is a moderator. Used to show moderator-only links. */
+async function moderatorStatus(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
+  const pubkey = await authenticate(request, url);
+  return json({ moderator: moderators(env).has(pubkey) }, 200, origin);
+}
+
 /** Public: what Velvet should hide. Cached briefly at the edge. */
 async function hiddenList(env: Env, origin: string): Promise<Response> {
   const rows = await env.DB.prepare('SELECT target_ref, target_type FROM hidden').all<{ target_ref: string; target_type: string }>();
@@ -235,6 +241,7 @@ export default {
       if (url.pathname === '/api/moderation/queue' && request.method === 'GET') return await reportQueue(request, env, origin, url);
       if (url.pathname === '/api/moderation/actions' && request.method === 'POST') return await moderate(request, env, origin, url);
       if (url.pathname === '/api/hidden' && request.method === 'GET') return await hiddenList(env, origin);
+      if (url.pathname === '/api/moderation/status' && request.method === 'GET') return await moderatorStatus(request, env, origin, url);
       return json({ error: 'Not found.' }, 404, origin);
     } catch (error) {
       // A thrown Response is an intentional error (auth, validation).
