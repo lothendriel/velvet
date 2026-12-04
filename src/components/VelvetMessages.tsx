@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Copy, Check, Lock, Mail, Send, Loader2 } from 'lucide-react';
+import { Copy, Check, Mail, Send, Loader2 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { applyVelvetOverrides } from '@/lib/velvetRelays';
 import { prepareProfileInvoice, payWithWebLN } from '@/lib/velvetPayment';
-import { useMessagePrice, useSendMessage, useVelvetInbox, useSetMessagePrice } from '@/hooks/useVelvetMessages';
+import { useMessagePrice, useSendMessage, useSetMessagePrice } from '@/hooks/useVelvetMessages';
 import { authorServicePubkey } from '@/components/VelvetUnlock';
 import { MAX_MESSAGE_PRICE_SATS, VELVET_PURPOSE_MESSAGE, receiptPaysMessageFee } from '@/lib/velvetMessages';
 
@@ -235,28 +235,3 @@ export function MessagePriceEditor({ pubkey }: { pubkey: string }) {
   );
 }
 
-/** The signed-in creator's inbox. Only messages with a paid receipt are shown. */
-export function MessageInbox() {
-  const { user } = useCurrentUser();
-  const inbox = useVelvetInbox();
-  if (!user) return null;
-  if (inbox.isPending) return <div className="profile-card-skeleton" />;
-  const threads = inbox.data ?? [];
-  if (threads.length === 0) {
-    return (
-      <div className="profile-empty"><Lock size={20} /><strong>No paid messages yet</strong><span>Messages from fans appear here once they have paid to message you.</span></div>
-    );
-  }
-  return (
-    <ul className="grid gap-3">
-      {threads.map((thread) => (
-        <li key={thread.peer} className="rounded-lg border p-4">
-          <div className="text-xs text-muted-foreground">{thread.peer.slice(0, 8)}…</div>
-          {thread.messages.map((message) => (
-            <p key={message.id} className="mt-2 text-sm whitespace-pre-wrap">{message.content}</p>
-          ))}
-        </li>
-      ))}
-    </ul>
-  );
-}

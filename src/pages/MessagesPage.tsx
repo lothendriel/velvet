@@ -1,0 +1,154 @@
+import { useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useSeoMeta } from '@unhead/react';
+import { Loader2, Lock, Send } from 'lucide-react';
+import { nip19 } from 'nostr-tools';
+import { useAuthor } from '@/hooks/useAuthor';
+import { useCurrentUser } from '@/hooks/useCurrentUser';
+import { useToast } from '@/hooks/useToast';
+import { useVelvetInbox, useSendMessage, type Thread } from '@/hooks/useVelvetMessages';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import type { ChatRumor } from '@/lib/velvetMessages';
+
+/** The signed-in user's private messages. Creators see paid fan messages and can reply. */
+export function MessagesPage() {
+  useSeoMeta({ title: 'Messages — Velvet', description: 'Your private Velvet messages.' });
+  const { user } = useCurrentUser();
+  const inbox = useVelvetInbox();
+  const [params, setParams] = useSearchParams();
+  const selected = params.get('with') ?? undefined;
+
+  const threads = inbox.data ?? [];
+  const active = useMemo(() => threads.find((thread) => thread.peer === selected) ?? threads[0], [threads, selected]);
+
+  if (!user) {
+    return (
+      <main className="profile-page">
+        <div className="profile-content"><div className="profile-empty"><strong>Log in to see your messages</strong><span>Open the Join menu at the top of the page.</span></div></div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="profile-page">
+      <div className="profile-content settings-content">
+        <header className="directory-page-heading">
+          <span className="eyebrow">PRIVATE</span>
+          <h1>Messages</h1>
+          <p>Paid messages from fans appear here. Reply to start a conversation.</p>
+        </header>
+
+        {inbox.isPending ? (
+          <div className="profile-card-skeleton" />
+        ) : threads.length === 0 ? (
+          <div className="profile-empty"><Lock size={20} /><strong>No messages yet</strong><span>Messages from fans appear here once they have paid to message you.</span></div>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-[minmax(0,260px)_1fr]">
+            <ThreadList threads={threads} activePeer={active?.peer} onSelect={(peer) => setParams({ with: peer })} />
+            {active && <ThreadView key={active.peer} thread={active} />}
+          </div>
+        )}
+      </div>
+      <footer className="profile-footer"><Link to="/">Velvet</Link><span>Built on Nostr · Vibed with Shakespeare</span></footer>
+    </main>
+  );
+}
+
+function ThreadList({ threads, activePeer, onSelect }: { threads: Thread[]; activePeer?: string; onSelect: (peer: string) => void }) {
+  return (
+    <ul className="grid gap-2" aria-label="Conversations">
+      {threads.map((thread) => (
+        <li key={thread.peer}>
+          <button
+            type="button"
+            onClick={() => onSelect(thread.peer)}
+            aria-current={thread.peer === activePeer ? 'true' : undefined}
+            className={`secondary-button w-full justify-start ${thread.peer === activePeer ? 'selected' : ''}`}
+          >
+            <PeerName pubkey={thread.peer} />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function PeerName({ pubkey }: { pubkey: string }) {
+  const { data } = useAuthor(pubkey);
+  const name = data?.metadata?.display_name || data?.metadata?.name || `${pubkey.slice(0, 8)}…`;
+  const picture = data?.metadata?.picture?.startsWith('https://') ? data.metadata.picture : undefined;
+  return (
+    <span className="flex items-center gap-2 truncate">
+      <Avatar className="h-6 w-6"><AvatarImage src={picture} alt="" referrerPolicy="no-referrer" /><AvatarFallback>{name.slice(0, 1).toUpperCase()}</AvatarFallback></Avatar>
+      <span className="truncate">{name}</span>
+    </span>
+  );
+}
+
+function ThreadView({ thread }: { thread: Thread }) {
+  const { user } = useCurrentUser();
+  const send = useSendMessage();
+  const { toast } = useToast();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const npub = nip19.npubEncode(thread.peer);
+
+  const reply = async () => {
+    const body = text.trim();
+    if (!body) return;
+    setBusy(true);
+    try {
+      // A creator's reply names no receipt: the fan already paid to open this thread.
+      await send(thread.peer, body);
+      setText('');
+    } catch (error) {
+      toast({ title: 'Reply not sent', description: error instanceof Error ? error.message : 'Unknown error', variant: 'destructive' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="grid gap-3" aria-labelledby="thread-title">
+      <div className="flex items-center justify-between gap-2">
+        <h2 id="thread-title" className="text-base font-semibold"><PeerName pubkey={thread.peer} /></h2>
+        <Link className="text-xs text-muted-foreground" to={`/${npub}`}>View profile</Link>
+      </div>
+      <ol className="grid gap-2" aria-label="Messages">
+        {thread.messages.map((message) => (
+          <MessageBubble key={message.id} message={message} mine={message.pubkey === user?.pubkey} />
+        ))}
+      </ol>
+      <div className="grid gap-2">
+        <Textarea
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          maxLength={2000}
+          rows={3}
+          placeholder="Write a reply…"
+          aria-label="Reply"
+        />
+        <div className="flex justify-end">
+          <Button onClick={() => void reply()} disabled={busy || !text.trim()}>
+            {busy ? <Loader2 className="spin" size={14} /> : <Send size={14} />} Reply
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function MessageBubble({ message, mine }: { message: ChatRumor; mine: boolean }) {
+  return (
+    <li className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+      <p className={`max-w-[80%] whitespace-pre-wrap rounded-lg px-3 py-2 text-sm ${mine ? 'bg-primary text-primary-foreground' : 'bg-muted'}`}>
+        {message.content}
+        <span className="mt-1 block text-[10px] opacity-70">{new Date(message.created_at * 1000).toLocaleString()}</span>
+      </p>
+    </li>
+  );
+}
+
+export default MessagesPage;

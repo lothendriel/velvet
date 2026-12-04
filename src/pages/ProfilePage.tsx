@@ -18,7 +18,7 @@ import { useApprovedCreators } from '@/hooks/useApprovedCreators';
 import { useCreatorApplication } from '@/hooks/useCreatorApplication';
 import { ReportButton } from '@/components/ReportButton';
 import { TipButton } from '@/components/VelvetTips';
-import { MessageCreatorPanel, MessageInbox, MessagePriceEditor } from '@/components/VelvetMessages';
+import { MessageCreatorPanel, MessagePriceEditor } from '@/components/VelvetMessages';
 const FAVORITES_LIST = 'velvet-favorite-creators';
 
 function parseFavorites(event: NostrEvent | undefined, owner: string): string[] {
@@ -296,7 +296,7 @@ export function ProfilePage({ pubkey }: ProfilePageProps) {
           </div>
           {!isOwnProfile && <MessageCreatorPanel pubkey={pubkey} />}
           {isOwnProfile && <MessagePriceEditor pubkey={pubkey} />}
-          {isOwnProfile && <MessageInbox />}
+          {isOwnProfile && <Link className="secondary-button" to="/messages">Open messages</Link>}
         </section>
         <div className="creator-profile-tabs" role="tablist" aria-label="Creator profile sections">
           {CREATOR_TABS.map(({ id, label, icon: Icon }) => (

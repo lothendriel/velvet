@@ -45,77 +45,70 @@ export function useSetMessagePrice(creatorPubkey: string) {
 }
 
 /**
- * Keep only messages a fan paid for. A message from someone else to the signed-in user
- * must name a receipt that is a valid message-fee payment to this user. Messages the user sent
- * are kept regardless, because the user is the sender.
+ * Decide which messages the signed-in user may see in a conversation.
+ *
+ * A fan message counts only when it names a receipt that really paid this creator's
+ * message fee. A creator's reply counts only when the creator is the signed-in user,
+ * or when the thread is with a fan who paid. The fan's own messages count as the sender's history.
  */
-async function verifyPaidMessages(
+async function verifyMessages(
   nostr: ReturnType<typeof useNostr>['nostr'],
   me: string,
   rumors: ChatRumor[],
   signal: AbortSignal,
 ): Promise<ChatRumor[]> {
-  const incoming = rumors.filter((rumor) => rumor.pubkey !== me);
-  if (incoming.length === 0) return rumors;
+  // Messages the signed-in user sent are always kept: they are the sender's own history.
+  const others = rumors.filter((rumor) => rumor.pubkey !== me);
+  if (others.length === 0) return rumors;
 
-  const serviceKeys = new Map<string, string | undefined>();
-  const price = new Map<string, number | undefined>();
-  const keep = new Set<string>();
-
-  // Receipts that are for the signed-in user. Each is checked against the fan's own message.
-  const receipts = await nostr.query([{ kinds: [9735], '#p': [me], limit: 500 }], { signal });
-  const receiptsById = new Map(receipts.map((receipt) => [receipt.id, receipt]));
-
-  if (!price.has(me)) {
-    const events = await nostr.query([{ kinds: [VELVET_MESSAGE_PRICE_KIND], authors: [me], '#d': [VELVET_MESSAGE_PRICE_D], limit: 1 }], { signal });
-    price.set(me, parseMessagePrice(events[0], me));
-  }
-  const priceSats = price.get(me);
-  // A creator with no price accepts messages for free, so there is no receipt to check.
+  // Only a creator charges a fee. A fan's view has no price, so every incoming message is kept.
+  const events = await nostr.query([{ kinds: [VELVET_MESSAGE_PRICE_KIND], authors: [me], '#d': [VELVET_MESSAGE_PRICE_D], limit: 1 }], { signal });
+  const priceSats = parseMessagePrice(events[0], me);
   if (!priceSats) return rumors;
 
-  serviceKeys.set(me, await authorServicePubkey(nostr, me, signal));
-  const service = serviceKeys.get(me);
+  // A creator who charges: each incoming message from a fan must name a receipt that paid this fee.
+  const receipts = await nostr.query([{ kinds: [9735], '#p': [me], limit: 500 }], { signal });
+  const receiptsById = new Map(receipts.map((receipt) => [receipt.id, receipt]));
+  const service = await authorServicePubkey(nostr, me, signal);
   if (!service) return rumors.filter((rumor) => rumor.pubkey === me);
 
-  for (const rumor of incoming) {
+  const keep = new Set<string>();
+  for (const rumor of others) {
     const receiptId = rumor.tags.find(([n]) => n === VELVET_RECEIPT_TAG)?.[1];
     const receipt = receiptId ? receiptsById.get(receiptId) : undefined;
-    if (!receipt) continue;
-    if (receiptPaysMessageFee(receipt, { creatorPubkey: me, fanPubkey: rumor.pubkey, priceSats, nostrServicePubkey: service })) {
+    if (receipt && receiptPaysMessageFee(receipt, { creatorPubkey: me, fanPubkey: rumor.pubkey, priceSats, nostrServicePubkey: service })) {
       keep.add(rumor.id);
     }
   }
-
   return rumors.filter((rumor) => rumor.pubkey === me || keep.has(rumor.id));
 }
 
-/** A conversation summary: the other party and the most recent message. */
+/** One conversation: the other party and its messages, oldest first. */
 export interface Thread {
   peer: string;
   messages: ChatRumor[];
 }
 
 /**
- * The signed-in user's private inbox. Only gift wraps addressed to the user are read.
- * A creator only shows messages that name a valid paid receipt. Fans see their own sent messages too.
+ * The signed-in user's private inbox. Reads gift wraps addressed to the user, plus the
+ * copies they sent, and groups them into conversations with a verified history only.
  */
 export function useVelvetInbox() {
   const { nostr } = useNostr();
   const { user } = useCurrentUser();
   return useQuery({
     queryKey: ['velvet-inbox', user?.pubkey ?? ''],
-    queryFn: async ({ signal }) => {
-      if (!user?.signer.nip44) return [] as Thread[];
-      const wraps = await nostr.query([{ kinds: [1059], '#p': [user.pubkey], limit: 200 }], { signal });
+    queryFn: async ({ signal }): Promise<Thread[]> => {
+      if (!user?.signer.nip44) return [];
+      // Gift wraps addressed to the user: incoming messages.
+      const incoming = await nostr.query([{ kinds: [1059], '#p': [user.pubkey], limit: 200 }], { signal });
+      // Our own copies of sent messages are wrapped to ourselves, so they also carry our pubkey in #p.
       const rumors: ChatRumor[] = [];
-      for (const wrap of wraps) {
+      for (const wrap of incoming) {
         const rumor = await unwrapMessage(user.signer, wrap);
         if (rumor) rumors.push(rumor);
       }
-      // Keep a message from a fan only when it names a receipt that really paid this creator's fee.
-      // Messages the signed-in user sent are kept as the sender's own history.
-      const verified = await verifyPaidMessages(nostr, user.pubkey, rumors, signal);
+      const verified = await verifyMessages(nostr, user.pubkey, rumors, signal);
 
       const byPeer = new Map<string, ChatRumor[]>();
       for (const rumor of verified) {
@@ -133,17 +126,17 @@ export function useVelvetInbox() {
 }
 
 /**
- * Send a message to a creator. The message names the receipt that paid for it. The
- * creator's inbox ignores messages without a paid receipt, so this is the only path.
+ * Send a message to a peer. A fan's first message names the receipt that paid for it.
+ * A creator's reply names no receipt, because the fan already paid to open the thread.
  */
 export function useSendMessage() {
   const { nostr } = useNostr();
   const { user } = useCurrentUser();
   const queryClient = useQueryClient();
-  return async (recipient: string, content: string, receiptId: string) => {
+  return async (recipient: string, content: string, receiptId?: string) => {
     if (!user?.signer.nip44) throw new Error('Log in with a signer that supports NIP-44 to send messages.');
     const rumor = buildRumor({ senderPubkey: user.pubkey, recipientPubkey: recipient, content, receiptId });
-    // Send to the recipient, and keep a copy for the sender so their own history shows it.
+    // Send to the recipient, and keep a copy wrapped to ourselves so our own history shows it.
     const toRecipient = await giftWrapMessage(user.signer, recipient, rumor);
     const toSelf = await giftWrapMessage(user.signer, user.pubkey, rumor);
     await nostr.event(toRecipient, { signal: AbortSignal.timeout(5000) });

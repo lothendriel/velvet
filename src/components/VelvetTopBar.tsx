@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Bell, Menu, Search, X } from 'lucide-react';
+import { Bell, Mail, Menu, Search, X } from 'lucide-react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { LoginArea } from '@/components/auth/LoginArea';
 
@@ -69,6 +69,7 @@ export function VelvetTopBar({ menuOpen, onMenuToggle }: VelvetTopBarProps) {
         <kbd aria-hidden="true">⌘ K</kbd>
       </form>
       <div className="top-actions">
+        <Link to="/messages" className="icon-button" aria-label="Messages"><Mail size={19} /></Link>
         <button type="button" className="icon-button" aria-label="Notifications"><Bell size={19} /><i /></button>
         <LoginArea className="login-area" />
       </div>
