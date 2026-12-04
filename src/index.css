@@ -608,3 +608,15 @@
 .velvet-field input[aria-invalid="true"] { border-color:var(--destructive, #e5484d); }
 .velvet-media-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:8px; }
 .velvet-media-item { width:100%; height:auto; border-radius:8px; object-fit:cover; background:var(--border); }
+
+/* Velvet NSFW presentation */
+.velvet-badges { display:inline-flex; gap:6px; align-items:center; }
+.velvet-post-badge-nsfw { color:var(--foreground); border-color:var(--primary); }
+.velvet-post-author { display:flex; align-items:center; gap:10px; }
+.velvet-post-author a { color:var(--foreground); text-decoration:none; font-size:13px; }
+.velvet-post-avatar { width:32px; height:32px; }
+.velvet-media-wrap { position:relative; }
+.velvet-media-blurred { filter:blur(24px); transform:scale(1.02); pointer-events:none; user-select:none; }
+.velvet-reveal { display:inline-flex; align-items:center; gap:6px; margin-top:8px; padding:8px 12px; border:1px solid var(--border); border-radius:8px; background:var(--card, transparent); color:var(--foreground); font-size:12px; font-weight:600; cursor:pointer; }
+.velvet-reveal:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
+.velvet-media-grid { overflow:hidden; border-radius:8px; }

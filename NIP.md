@@ -17,6 +17,8 @@ A creator post that is either free (public plaintext) or locked (NIP-44 encrypte
   - `price` (required when `access=locked`): `["price", "<sats>", "sat"]`, a whole number from 1 to 1,000,000.
   - `title` (optional): short headline.
   - `imeta` (free posts only, optional): NIP-92 media descriptors with `url`, `m`, and `x`.
+  - `content-warning` (required): NIP-36 marker. Every Velvet post sets `["content-warning", "NSFW: adult content"]`. Velvet blurs media until the viewer chooses to see it.
+  - `client` (required): `["client", "Velvet"]`.
   - `alt` (required by NIP-31): human-readable description.
 
 ### Access model (current stage)
@@ -25,4 +27,4 @@ Locked content is encrypted to the author only. Subscriber access (key delivery 
 
 ### Validation
 
-Clients must ignore events where `d` is missing or `access` is not `free` or `locked`. Clients must trust only events whose author is the creator being viewed.
+Velvet shows only kind 35421 posts. It does not read or publish kind 1 notes. Clients must ignore events where `d` is missing or `access` is not `free` or `locked`. Clients must trust only events whose author is the creator being viewed.

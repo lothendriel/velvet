@@ -126,7 +126,7 @@ export async function decryptLockedPayload(signer: NostrSigner, authorPubkey: st
   return parseLockedPayload(await signer.nip44.decrypt(authorPubkey, ciphertext));
 }
 
-/** Build the tags for a Velvet post. Free posts carry public imeta; locked posts carry a price. */
+/** Build the tags for a Velvet post. Every Velvet post is marked NSFW (NIP-36 content-warning). */
 export function buildVelvetPostTags(options: {
   id: string;
   title: string;
@@ -136,6 +136,8 @@ export function buildVelvetPostTags(options: {
 }): string[][] {
   const tags: string[][] = [
     ['d', options.id],
+    ['content-warning', 'NSFW: adult content'],
+    ['client', 'Velvet'],
     ...(options.title ? [['title', options.title]] : []),
     ['access', options.access],
   ];

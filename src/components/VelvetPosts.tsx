@@ -1,10 +1,15 @@
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNostr } from '@nostrify/react';
-import { ArrowRight, ImagePlus, LockKeyhole, Radio, Smile, Unlock, X } from 'lucide-react';
+import type { NostrEvent } from '@nostrify/nostrify';
+import { nip19 } from 'nostr-tools';
+import { ArrowRight, Eye, ImagePlus, LockKeyhole, Radio, Smile, Unlock, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { useAuthor } from '@/hooks/useAuthor';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useNostrPublish } from '@/hooks/useNostrPublish';
 import { useUploadFile } from '@/hooks/useUploadFile';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   MAX_PRICE_SATS,
@@ -12,6 +17,7 @@ import {
   buildVelvetPostTags,
   decryptLockedPayload,
   encryptLockedPayload,
+  isVelvetPost,
   parseVelvetPost,
   type VelvetMedia,
   type VelvetPost,
@@ -27,69 +33,130 @@ const EMOJI = [
   '🌹', '🍷', '🥂', '💎', '👑', '🎀', '📸', '🎥', '🔞', '👀',
 ];
 
-/** Fetch the author's Velvet posts and decrypt locked payloads the viewer can read. */
-function useCreatorPosts(pubkey: string, viewerPubkey: string | undefined) {
+/**
+ * Load Velvet posts from relays. Only kind 35421 events that pass validation are
+ * kept, and only the newest version of each post (per author + d tag) is returned.
+ * Locked payloads are decrypted only for the author, since subscriber key delivery
+ * is not built yet.
+ */
+async function loadVelvetPosts(
+  nostr: ReturnType<typeof useNostr>['nostr'],
+  filter: { authors?: string[]; limit: number },
+  signal: AbortSignal,
+  viewer: ReturnType<typeof useCurrentUser>['user'],
+): Promise<VelvetPost[]> {
+  const events = await nostr.query([{ kinds: [VELVET_POST_KIND], ...filter }], { signal });
+  const latest = new Map<string, NostrEvent>();
+  for (const event of events) {
+    if (!isVelvetPost(event)) continue;
+    const d = event.tags.find(([name]) => name === 'd')?.[1] ?? '';
+    const key = `${event.pubkey}:${d}`;
+    const previous = latest.get(key);
+    if (!previous || event.created_at > previous.created_at) latest.set(key, event);
+  }
+
+  const posts: VelvetPost[] = [];
+  for (const event of latest.values()) {
+    let decrypted;
+    const isOwn = viewer?.pubkey === event.pubkey;
+    if (isOwn && viewer?.signer.nip44 && event.tags.some(([name, value]) => name === 'access' && value === 'locked')) {
+      try {
+        decrypted = await decryptLockedPayload(viewer.signer, event.pubkey, event.content);
+      } catch {
+        decrypted = undefined;
+      }
+    }
+    const parsed = parseVelvetPost(event, decrypted);
+    if (parsed) posts.push(parsed);
+  }
+  return posts.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** Posts from one creator, for the creator profile. */
+function useCreatorPosts(pubkey: string) {
   const { nostr } = useNostr();
   const { user } = useCurrentUser();
   return useQuery({
-    queryKey: ['velvet-creator-posts', pubkey, viewerPubkey ?? ''],
-    queryFn: async ({ signal }) => {
-      const events = await nostr.query([{ kinds: [VELVET_POST_KIND], authors: [pubkey], limit: 50 }], { signal });
-      const latest = new Map<string, (typeof events)[number]>();
-      for (const event of events) {
-        if (event.pubkey !== pubkey) continue;
-        const d = event.tags.find(([name]) => name === 'd')?.[1];
-        if (!d) continue;
-        const previous = latest.get(d);
-        if (!previous || event.created_at > previous.created_at) latest.set(d, event);
-      }
-      const posts: VelvetPost[] = [];
-      for (const event of latest.values()) {
-        let decrypted;
-        // Only the author can decrypt locked payloads at this stage (subscriber key delivery comes with payments).
-        if (user?.pubkey === pubkey && user.signer.nip44 && event.tags.some(([name, value]) => name === 'access' && value === 'locked')) {
-          try {
-            decrypted = await decryptLockedPayload(user.signer, pubkey, event.content);
-          } catch {
-            decrypted = undefined;
-          }
-        }
-        const parsed = parseVelvetPost(event, decrypted);
-        if (parsed) posts.push(parsed);
-      }
-      return posts.sort((a, b) => b.createdAt - a.createdAt);
-    },
+    queryKey: ['velvet-creator-posts', pubkey, user?.pubkey ?? ''],
+    queryFn: ({ signal }) => loadVelvetPosts(nostr, { authors: [pubkey], limit: 50 }, signal, user),
     staleTime: 30_000,
   });
 }
 
+/** Latest Velvet posts across the network, for the home feed. */
+export function useVelvetFeed() {
+  const { nostr } = useNostr();
+  const { user } = useCurrentUser();
+  return useQuery({
+    queryKey: ['velvet-home-feed', user?.pubkey ?? ''],
+    queryFn: ({ signal }) => loadVelvetPosts(nostr, { limit: 60 }, signal, user),
+    staleTime: 30_000,
+    retry: 1,
+  });
+}
+
+/** Media is blurred by default because every Velvet post is NSFW. */
 function MediaGrid({ media }: { media: VelvetMedia[] }) {
+  const [revealed, setRevealed] = useState(false);
   if (media.length === 0) return null;
   return (
-    <div className="velvet-media-grid">
-      {media.map((item) => item.mime?.startsWith('video/')
-        ? <video key={item.url} src={item.url} controls preload="metadata" className="velvet-media-item" />
-        : <img key={item.url} src={item.url} alt="" loading="lazy" referrerPolicy="no-referrer" className="velvet-media-item" />)}
+    <div className="velvet-media-wrap">
+      <div className={`velvet-media-grid ${revealed ? '' : 'velvet-media-blurred'}`} aria-hidden={!revealed}>
+        {media.map((item) => item.mime?.startsWith('video/')
+          ? <video key={item.url} src={item.url} controls={revealed} preload="metadata" className="velvet-media-item" />
+          : <img key={item.url} src={item.url} alt="" loading="lazy" referrerPolicy="no-referrer" className="velvet-media-item" />)}
+      </div>
+      {!revealed && (
+        <button type="button" className="velvet-reveal" onClick={() => setRevealed(true)}>
+          <Eye size={15} /> Show adult media
+        </button>
+      )}
     </div>
   );
 }
 
-function PostCardBody({ post, isAuthor }: { post: VelvetPost; isAuthor: boolean }) {
-  if (post.body === undefined) {
-    return (
-      <div className="velvet-post-locked">
-        <LockKeyhole size={18} />
-        <strong>Locked post · {post.priceSats?.toLocaleString()} sats</strong>
-        <span>{isAuthor ? 'We could not decrypt this post with your signer.' : 'Unlock to read this post. Payments are coming next.'}</span>
-      </div>
-    );
-  }
+/** One Velvet post card. Used on the home feed and on creator profiles. */
+export function VelvetPostCard({ post, showAuthor = false }: { post: VelvetPost; showAuthor?: boolean }) {
+  const author = useAuthor(showAuthor ? post.event.pubkey : undefined);
+  const { user } = useCurrentUser();
+  const isAuthor = user?.pubkey === post.event.pubkey;
+  const metadata = author.data?.metadata;
+  const authorName = metadata?.display_name || metadata?.name || `${post.event.pubkey.slice(0, 8)}…${post.event.pubkey.slice(-6)}`;
+  const authorPicture = metadata?.picture?.startsWith('https://') ? metadata.picture : undefined;
+  const npub = nip19.npubEncode(post.event.pubkey);
+
   return (
-    <>
-      {post.access === 'locked' && <span className="velvet-post-badge velvet-post-badge-open"><Unlock size={12} /> Visible to you as the author</span>}
-      {post.body && <p className="velvet-post-body">{post.body}</p>}
-      <MediaGrid media={post.media ?? []} />
-    </>
+    <article className="creator-post-card velvet-post-card">
+      {showAuthor && (
+        <div className="velvet-post-author">
+          <Avatar className="velvet-post-avatar"><AvatarImage src={authorPicture} alt="" referrerPolicy="no-referrer" /><AvatarFallback>{authorName.slice(0, 1).toUpperCase()}</AvatarFallback></Avatar>
+          <Link to={`/${npub}`}><strong>{authorName}</strong></Link>
+        </div>
+      )}
+      <div className="velvet-post-meta">
+        <span className="eyebrow">{new Date(post.createdAt * 1000).toLocaleDateString()}</span>
+        <span className="velvet-badges">
+          <span className="velvet-post-badge velvet-post-badge-nsfw">18+</span>
+          <span className={`velvet-post-badge ${post.access === 'free' ? 'velvet-post-badge-free' : 'velvet-post-badge-locked'}`}>
+            {post.access === 'free' ? 'Free' : <><LockKeyhole size={11} /> {post.priceSats?.toLocaleString()} sats</>}
+          </span>
+        </span>
+      </div>
+      {post.title && <h3 className="velvet-post-title">{post.title}</h3>}
+      {post.body === undefined ? (
+        <div className="velvet-post-locked">
+          <LockKeyhole size={18} />
+          <strong>Locked post · {post.priceSats?.toLocaleString()} sats</strong>
+          <span>{isAuthor ? 'We could not decrypt this post with your signer.' : 'Unlock to read this post. Payments are coming next.'}</span>
+        </div>
+      ) : (
+        <>
+          {post.access === 'locked' && isAuthor && <span className="velvet-post-badge velvet-post-badge-open"><Unlock size={12} /> Visible to you as the author</span>}
+          {post.body && <p className="velvet-post-body">{post.body}</p>}
+          <MediaGrid media={post.media ?? []} />
+        </>
+      )}
+    </article>
   );
 }
 
@@ -162,6 +229,7 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
       setPriceInput('');
       setMedia([]);
       await queryClient.invalidateQueries({ queryKey: ['velvet-creator-posts', pubkey] });
+      await queryClient.invalidateQueries({ queryKey: ['velvet-home-feed'] });
     } catch (error) {
       setMessage(error instanceof Error && error.message.includes('NIP-44')
         ? error.message
@@ -172,7 +240,7 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
   return (
     <section className="velvet-composer" aria-label="Write a creator post">
       <div className="velvet-composer-head">
-        <span className="eyebrow">NEW POST</span>
+        <span className="eyebrow">NEW POST · 18+</span>
         <div className="velvet-access-toggle" role="radiogroup" aria-label="Post access">
           <button type="button" role="radio" aria-checked={access === 'free'} className={access === 'free' ? 'secondary-button selected' : 'secondary-button'} onClick={() => setAccess('free')}>Free</button>
           <button type="button" role="radio" aria-checked={access === 'locked'} className={access === 'locked' ? 'secondary-button selected' : 'secondary-button'} onClick={() => setAccess('locked')}><LockKeyhole size={13} /> Locked</button>
@@ -229,8 +297,8 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
 
       <p className="velvet-composer-note">
         {access === 'free'
-          ? 'Free posts are public Nostr events. Anyone can read the text and see the media.'
-          : 'Locked text and media are encrypted with your Nostr key. Only the price is public. Fans can unlock after payment, which comes next.'}
+          ? 'Every Velvet post is marked 18+ and its media is blurred until a viewer chooses to see it. Text and media are public Nostr content.'
+          : 'Every Velvet post is marked 18+. Locked text and media are encrypted with your Nostr key. Only the price is public. Fans can unlock after payment, which comes next.'}
       </p>
       {message && <p className="error-message" role="alert">{message}</p>}
       <div className="velvet-composer-actions">
@@ -246,7 +314,7 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
 export function VelvetPostsSection({ pubkey, displayName }: { pubkey: string; displayName: string }) {
   const { user } = useCurrentUser();
   const isAuthor = user?.pubkey === pubkey;
-  const postsQuery = useCreatorPosts(pubkey, user?.pubkey);
+  const postsQuery = useCreatorPosts(pubkey);
 
   return (
     <section className="profile-section" id="posts">
@@ -256,18 +324,7 @@ export function VelvetPostsSection({ pubkey, displayName }: { pubkey: string; di
       {isAuthor && <VelvetPostComposer pubkey={pubkey} />}
       {postsQuery.isPending ? <div className="profile-card-skeleton" /> : postsQuery.data && postsQuery.data.length > 0 ? (
         <div className="creator-post-list">
-          {postsQuery.data.map((post) => (
-            <article className="creator-post-card velvet-post-card" key={post.event.id}>
-              <div className="velvet-post-meta">
-                <span className="eyebrow">{new Date(post.createdAt * 1000).toLocaleDateString()}</span>
-                <span className={`velvet-post-badge ${post.access === 'free' ? 'velvet-post-badge-free' : 'velvet-post-badge-locked'}`}>
-                  {post.access === 'free' ? 'Free' : <><LockKeyhole size={11} /> Locked · {post.priceSats?.toLocaleString()} sats</>}
-                </span>
-              </div>
-              {post.title && <h3 className="velvet-post-title">{post.title}</h3>}
-              <PostCardBody post={post} isAuthor={isAuthor} />
-            </article>
-          ))}
+          {postsQuery.data.map((post) => <VelvetPostCard key={post.event.id} post={post} />)}
         </div>
       ) : (
         <div className="profile-empty"><Radio size={20} /><strong>No posts yet</strong><span>{isAuthor ? 'Publish a free or locked post above.' : 'Posts from this creator will appear here.'}</span></div>
