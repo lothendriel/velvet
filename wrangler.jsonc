@@ -16,6 +16,7 @@
     }
   ],
   "vars": {
-    "MODERATOR_PUBKEYS": "0155373ac79b7ffb0f586c3e68396f9e82d46f7afe7016d46ed9ca46ba3e1bed"
+    "MODERATOR_PUBKEYS": "0155373ac79b7ffb0f586c3e68396f9e82d46f7afe7016d46ed9ca46ba3e1bed",
+    "ALLOWED_ORIGIN": "https://velvet.studio314.us"
   }
 }
