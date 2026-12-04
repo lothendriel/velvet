@@ -7,6 +7,8 @@ import { useAuthor } from '@/hooks/useAuthor';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useToast } from '@/hooks/useToast';
 import { useVelvetInbox, useSendMessage, type Thread } from '@/hooks/useVelvetMessages';
+import { useApprovedCreators } from '@/hooks/useApprovedCreators';
+import { MessageCreatorPanel } from '@/components/VelvetMessages';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -103,6 +105,10 @@ function ThreadView({ thread }: { thread: Thread }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const npub = nip19.npubEncode(thread.peer);
+  // Creators are the moderator-approved accounts. Anyone else replying here is a fan who paid for the block.
+  const approved = useApprovedCreators();
+  const isCreator = Boolean(user && approved.data?.has(user.pubkey));
+  const isFan = !isCreator;
 
   const reply = async () => {
     const body = text.trim();
@@ -130,21 +136,24 @@ function ThreadView({ thread }: { thread: Thread }) {
           <MessageBubble key={message.id} message={message} mine={message.pubkey === user?.pubkey} />
         ))}
       </ol>
-      <div className="grid gap-2">
-        <Textarea
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          maxLength={2000}
-          rows={3}
-          placeholder="Write a reply…"
-          aria-label="Reply"
-        />
-        <div className="flex justify-end">
-          <Button onClick={() => void reply()} disabled={busy || !text.trim()}>
-            {busy ? <Loader2 className="spin" size={14} /> : <Send size={14} />} Reply
-          </Button>
+      {/* Fans reply through the paid composer, so the block rule applies. Creators reply freely. */}
+      {isFan ? <MessageCreatorPanel pubkey={thread.peer} /> : (
+        <div className="grid gap-2">
+          <Textarea
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            maxLength={2000}
+            rows={3}
+            placeholder="Write a reply…"
+            aria-label="Reply"
+          />
+          <div className="flex justify-end">
+            <Button onClick={() => void reply()} disabled={busy || !text.trim()}>
+              {busy ? <Loader2 className="spin" size={14} /> : <Send size={14} />} Reply
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 }
