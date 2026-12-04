@@ -1,10 +1,10 @@
 import { useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { useNostr } from '@nostrify/react';
 import { useSeoMeta } from '@unhead/react';
 import { ArrowLeft, Globe, Moon, Sun } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { BlossomServerEditor } from '@/components/BlossomServerEditor';
+import { VelvetRelayChooser } from '@/components/VelvetRelayChooser';
+import { useAppContext } from '@/hooks/useAppContext';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useTheme } from '@/hooks/useTheme';
 import { useIsCreator } from '@/lib/velvetCreator';
@@ -18,52 +18,21 @@ interface PublishedRelay {
   write: boolean;
 }
 
-/** Read the user's latest published relay list directly from relays. */
-function usePublishedRelays(pubkey: string | undefined) {
-  const { nostr } = useNostr();
-  return useQuery({
-    queryKey: ['velvet-published-relays', pubkey ?? ''],
-    queryFn: async ({ signal }): Promise<PublishedRelay[]> => {
-      if (!pubkey) return [];
-      const [event] = await nostr.query([{ kinds: [RELAY_LIST_KIND], authors: [pubkey], limit: 1 }], { signal });
-      if (!event) return [];
-      return event.tags
-        .filter(([name, url]) => name === 'r' && typeof url === 'string' && url.startsWith('wss://'))
-        .map(([, url, marker]) => ({
-          url,
-          read: !marker || marker === 'read',
-          write: !marker || marker === 'write',
-        }));
-    },
-    enabled: Boolean(pubkey),
-    staleTime: 30_000,
-  });
-}
-
-function RelayList({ relays, loading }: { relays: PublishedRelay[] | undefined; loading: boolean }) {
-  if (loading) return <div className="profile-card-skeleton" />;
-  if (!relays || relays.length === 0) {
-    return <p className="velvet-composer-note">No relay list published yet. Velvet uses its default relays until you publish one.</p>;
-  }
-  return (
-    <ul className="settings-relay-list" aria-label="Your published relays">
-      {relays.map((relay) => (
-        <li key={relay.url} className="settings-relay-item">
-          <span className="settings-relay-url">{relay.url}</span>
-          <span className="settings-relay-mode">
-            {relay.read && relay.write ? 'Read & write' : relay.read ? 'Read' : 'Write'}
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
+/**
+ * The user's published relay list, from the stored NIP-65 copy in app config (kind 10002, synced at login).
+ * This is the unfiltered list. Velvet's own choices are applied separately, so excluding every relay
+ * here can never hide the list needed to add them back.
+ */
+function usePublishedRelays(): PublishedRelay[] {
+  const { config } = useAppContext();
+  return config.relayMetadata.relays.map((relay) => ({ url: relay.url, read: relay.read, write: relay.write }));
 }
 
 export function SettingsPage() {
   const { user } = useCurrentUser();
   const { theme, setTheme } = useTheme();
   const isCreator = useIsCreator(user?.pubkey);
-  const relaysQuery = usePublishedRelays(user?.pubkey);
+  const publishedRelays = usePublishedRelays();
 
   useSeoMeta({ title: 'Settings — Velvet', description: 'Your Velvet account settings.' });
 
@@ -101,8 +70,8 @@ export function SettingsPage() {
                 <div><span className="eyebrow">RELAYS</span><h2 id="settings-relays-title">Your relays</h2></div>
                 <Globe size={16} aria-hidden="true" />
               </div>
-              <p className="velvet-composer-note">These are the relays you published on Nostr (NIP-65). Other Nostr apps can see the same list.</p>
-              <RelayList relays={relaysQuery.data} loading={relaysQuery.isPending} />
+              <p className="velvet-composer-note">These are the relays you published on Nostr (NIP-65). Choosing relays below changes only what Velvet uses. Your Nostr relay list stays the same.</p>
+              <VelvetRelayChooser published={publishedRelays} />
             </section>
 
             {isCreator && (

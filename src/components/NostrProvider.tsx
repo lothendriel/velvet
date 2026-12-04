@@ -5,6 +5,7 @@ import { NostrContext } from '@nostrify/react';
 import { NUser, useNostrLogin } from '@nostrify/react/login';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAppContext } from '@/hooks/useAppContext';
+import { applyVelvetOverrides } from '@/lib/velvetRelays';
 
 interface NostrProviderProps {
   children: React.ReactNode;
@@ -122,10 +123,16 @@ const NostrProvider: React.FC<NostrProviderProps> = (props) => {
   }, [currentSigner]);
 
   // Invalidate Nostr queries when relay metadata changes.
+  // Velvet-only overrides narrow the published list on this device. They never change the NIP-65 list on Nostr.
+  const effectiveRelays = useMemo(() => ({
+    relays: applyVelvetOverrides(config.relayMetadata.relays, config.velvetRelayOverrides ?? {}),
+    updatedAt: config.relayMetadata.updatedAt,
+  }), [config.relayMetadata, config.velvetRelayOverrides]);
+
   useEffect(() => {
-    relayMetadataRef.current = config.relayMetadata;
+    relayMetadataRef.current = effectiveRelays;
     queryClient.invalidateQueries({ queryKey: ['nostr'] });
-  }, [config.relayMetadata, queryClient]);
+  }, [effectiveRelays, queryClient]);
 
   const contextValue = useMemo(() => ({ nostr: pool }), [pool]);
 

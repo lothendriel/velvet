@@ -640,3 +640,17 @@
 .settings-relay-item { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 10px; border:1px solid var(--border); border-radius:8px; font-size:12px; color:var(--foreground); }
 .settings-relay-url { overflow-wrap:anywhere; }
 .settings-relay-mode { color:var(--muted-foreground); font-size:11px; white-space:nowrap; }
+
+/* Velvet relay chooser (local only, never published to Nostr) */
+.velvet-relay-chooser { display:flex; flex-direction:column; gap:12px; }
+.velvet-relay-list { display:flex; flex-direction:column; gap:8px; margin:0; padding:0; list-style:none; }
+.velvet-relay-item { display:flex; flex-direction:column; gap:8px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; color:var(--foreground); }
+.velvet-relay-excluded { opacity:0.6; }
+.velvet-relay-main { display:flex; align-items:center; gap:8px; min-width:0; font-size:12px; }
+.velvet-relay-url { flex:1; min-width:0; overflow-wrap:anywhere; }
+.velvet-relay-status { color:var(--muted-foreground); font-size:11px; white-space:nowrap; }
+.velvet-relay-controls { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.velvet-relay-include { display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer; }
+.velvet-relay-mode select { padding:6px 8px; border:1px solid var(--border); border-radius:6px; background:transparent; color:var(--foreground); font:inherit; font-size:12px; }
+.velvet-relay-mode select:disabled { opacity:0.5; }
+.velvet-relay-include input:focus-visible,.velvet-relay-mode select:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }

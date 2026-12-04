@@ -32,6 +32,11 @@ export interface AppConfig {
   useAppBlossomServers: boolean;
   /** Local-only profile layout override for site-owner testing. */
   velvetProfileViewMode?: 'automatic' | 'regular' | 'creator';
+  /**
+   * Velvet-only relay choices, keyed by normalized relay URL. Stored on this device
+   * and never published to Nostr. They narrow the NIP-65 list the user has published.
+   */
+  velvetRelayOverrides?: Record<string, { excluded?: boolean; mode?: 'read' | 'write' | 'both' }>;
 }
 
 export interface AppContextType {

@@ -13,6 +13,7 @@ import { useNostr } from '@nostrify/react';
 import type { NostrEvent } from '@nostrify/nostrify';
 import { assertInvoiceAmount, invoiceCommitsTo } from '@/lib/bolt11';
 import { resolveLnurlPay, type LnurlPayParams } from '@/lib/lnurlPay';
+import { applyVelvetOverrides } from '@/lib/velvetRelays';
 
 export function useZaps(
   target: Event | Event[],
@@ -234,7 +235,7 @@ export function useZaps(
       const zapRequest = nip57.makeZapRequest({
         event: event,
         amount: zapAmount,
-        relays: config.relayMetadata.relays.map(r => r.url),
+        relays: applyVelvetOverrides(config.relayMetadata.relays, config.velvetRelayOverrides ?? {}).map(r => r.url),
         comment
       });
 

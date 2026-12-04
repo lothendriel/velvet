@@ -34,6 +34,10 @@ const AppConfigSchema = z.object({
   blossomServerMetadata: BlossomServerMetadataSchema,
   useAppBlossomServers: z.boolean(),
   velvetProfileViewMode: z.enum(['automatic', 'regular', 'creator']).optional(),
+  velvetRelayOverrides: z.record(z.string(), z.object({
+    excluded: z.boolean().optional(),
+    mode: z.enum(['read', 'write', 'both']).optional(),
+  })).optional(),
 }) satisfies z.ZodType<AppConfig>;
 
 export function AppProvider(props: AppProviderProps) {
