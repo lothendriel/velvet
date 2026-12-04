@@ -5,8 +5,8 @@ import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useNostrPublish } from '@/hooks/useNostrPublish';
 import { decodeBolt11, invoiceCommitsTo } from '@/lib/bolt11';
 import { resolveLnurlPay } from '@/lib/lnurlPay';
-import { fetchCreatorLightning, invoiceSettled } from '@/lib/velvetPayment';
-import { VELVET_INVOICE_TAG, VELVET_VERIFY_TAG, pinnedVerifyUrl } from '@/lib/velvetMessages';
+import { fetchCreatorLightning } from '@/lib/velvetPayment';
+import { VELVET_INVOICE_TAG } from '@/lib/velvetMessages';
 import {
   VELVET_MESSAGE_PRICE_D,
   VELVET_MESSAGE_PRICE_KIND,
@@ -116,19 +116,14 @@ async function makeBlockChecker(
   signal: AbortSignal,
 ): Promise<BlockChecker> {
   let metadata: string | undefined;
-  let callback: string | undefined;
   try {
     const lightning = await fetchCreatorLightning(nostr, creator, signal);
     const params = await resolveLnurlPay(lightning, signal);
     metadata = params.metadata;
-    callback = params.callback;
   } catch {
     // The creator's Lightning details could not be read right now. That is unknown, not unpaid.
     return { check: async () => 'unknown' };
   }
-  // Settled results are cached per payment hash for this session, so each invoice is checked once.
-  // A failed settlement check is not cached, so a later refresh retries it.
-  const settledCache = new Map<string, Promise<boolean | 'unknown'>>();
   return {
     check: async (rumor) => {
       const proof = blockFromProof(rumor, { priceSats }, decodeBolt11);
@@ -141,18 +136,6 @@ async function makeBlockChecker(
       } catch {
         return 'rejected';
       }
-      // The payment must be settled according to the creator's own Lightning service. The verify URL
-      // comes from the fan, so it is only used when it is pinned to the creator's LNURL host.
-      const verifyUrl = pinnedVerifyUrl(rumor.tags.find(([n]) => n === VELVET_VERIFY_TAG)?.[1], callback);
-      if (!verifyUrl) return 'rejected';
-      let settled = settledCache.get(proof.key);
-      if (!settled) {
-        settled = settlementState(verifyUrl);
-        settledCache.set(proof.key, settled);
-      }
-      const state = await settled;
-      if (state === 'unknown') settledCache.delete(proof.key);
-      if (state !== true) return state === 'unknown' ? 'unknown' : 'rejected';
       return proof;
     },
   };
@@ -193,22 +176,6 @@ type BlockResult = { key: string; startedAt: number } | 'rejected' | 'unknown';
 
 interface BlockChecker {
   check(rumor: ChatRumor): Promise<BlockResult>;
-}
-
-/**
- * Ask the Lightning service whether an invoice is settled, with three outcomes. A reply that says
- * "not settled" is 'rejected'. A network or server failure is 'unknown', so it never looks like an
- * unpaid message.
- */
-async function settlementState(verifyUrl: string): Promise<boolean | 'unknown'> {
-  try {
-    const res = await fetch(verifyUrl, { signal: AbortSignal.timeout(8000) });
-    if (!res.ok) return 'unknown';
-    const body = (await res.json()) as { settled?: unknown };
-    return body.settled === true;
-  } catch {
-    return 'unknown';
-  }
 }
 
 /** Storage key for the last known block state of one fan with one creator at one price. */
@@ -368,7 +335,7 @@ export function useSendMessage() {
   const { nostr } = useNostr();
   const { user } = useCurrentUser();
   const queryClient = useQueryClient();
-  return async (recipient: string, content: string, proof?: { invoice: string; paymentHash: string; preimage: string; verifyUrl: string }) => {
+  return async (recipient: string, content: string, proof?: { invoice: string; paymentHash: string; preimage: string }) => {
     if (!user?.signer.nip44) throw new Error('Log in with a signer that supports NIP-44 to send messages.');
     // A payment proof is attached only to the first message of a newly paid block.
     const rumor = buildRumor({ senderPubkey: user.pubkey, recipientPubkey: recipient, content, proof });

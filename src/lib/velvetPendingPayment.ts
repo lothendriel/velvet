@@ -11,7 +11,6 @@ export interface SavedPaidMessage {
   invoice: string;
   paymentHash: string;
   preimage: string;
-  verifyUrl: string;
   amount: number;
   savedAt: number;
 }
@@ -28,7 +27,7 @@ export function readPendingPayment(fanPubkey: string, creatorPubkey: string): Sa
     const data = JSON.parse(raw) as Partial<SavedPaidMessage>;
     if (
       typeof data.body !== 'string' || typeof data.invoice !== 'string' || typeof data.paymentHash !== 'string' ||
-      typeof data.preimage !== 'string' || typeof data.verifyUrl !== 'string' || typeof data.amount !== 'number' ||
+      typeof data.preimage !== 'string' || typeof data.amount !== 'number' ||
       typeof data.savedAt !== 'number'
     ) {
       return undefined;

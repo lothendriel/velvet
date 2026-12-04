@@ -37,7 +37,7 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const [copied, setCopied] = useState(false);
   // A payment waiting for its preimage. Kept so the fan can paste it in without paying twice.
   // `preimage` is set when the wallet already paid, so a failed send can retry without paying again.
-  const [pending, setPending] = useState<{ invoice: string; paymentHash: string; verifyUrl: string; body: string; amount: number; preimage?: string } | undefined>();
+  const [pending, setPending] = useState<{ invoice: string; paymentHash: string; body: string; amount: number; preimage?: string } | undefined>();
   const [preimageText, setPreimageText] = useState('');
   const [preimageError, setPreimageError] = useState('');
 
@@ -54,7 +54,7 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
     if (!fanPubkey || fanPubkey === pubkey) return;
     const saved = readPendingPayment(fanPubkey, pubkey);
     if (saved) {
-      setPending({ invoice: saved.invoice, paymentHash: saved.paymentHash, verifyUrl: saved.verifyUrl, body: saved.body, amount: saved.amount, preimage: saved.preimage });
+      setPending({ invoice: saved.invoice, paymentHash: saved.paymentHash, body: saved.body, amount: saved.amount, preimage: saved.preimage });
     }
   }, [fanPubkey, pubkey]);
 
@@ -101,14 +101,14 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
       }
       if (result?.preimage && isValidProof(invoice.paymentHash, result.preimage)) {
         // The money has moved. If the send fails, keep the proof so the fan can retry without paying again.
-        const proof = { invoice: invoice.invoice, paymentHash: invoice.paymentHash, preimage: result.preimage, verifyUrl: invoice.verifyUrl };
+        const proof = { invoice: invoice.invoice, paymentHash: invoice.paymentHash, preimage: result.preimage };
         try {
           await send(pubkey, body, proof);
         } catch {
           // Save before showing anything, so a reload after this point still has the proof.
           const saved = { ...proof, body, amount: priceSats, savedAt: Date.now() };
           writePendingPayment(fanPubkey, pubkey, saved);
-          setPending({ invoice: proof.invoice, paymentHash: proof.paymentHash, verifyUrl: proof.verifyUrl, body, amount: priceSats, preimage: proof.preimage });
+          setPending({ invoice: proof.invoice, paymentHash: proof.paymentHash, body, amount: priceSats, preimage: proof.preimage });
           toast({ title: 'Payment made, message not sent', description: 'Your payment is saved. Use "Retry sending" to send it without paying again.', variant: 'destructive' });
           return;
         }
@@ -120,7 +120,7 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
       // No wallet, or the wallet did not return a preimage: show the invoice and ask for the preimage.
       setInvoice(invoice.invoice);
       setQrUrl(await QRCode.toDataURL(invoice.invoice.toUpperCase(), { width: 240, margin: 1 }));
-      setPending({ invoice: invoice.invoice, paymentHash: invoice.paymentHash, verifyUrl: invoice.verifyUrl, body, amount: priceSats });
+      setPending({ invoice: invoice.invoice, paymentHash: invoice.paymentHash, body, amount: priceSats });
     } catch (error) {
       toast({ title: 'Message not sent', description: error instanceof Error ? error.message : 'Unknown error', variant: 'destructive' });
     } finally {
@@ -142,7 +142,7 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
     }
     setBusy(true);
     try {
-      await send(pubkey, pending.body, { invoice: pending.invoice, paymentHash: pending.paymentHash, preimage, verifyUrl: pending.verifyUrl });
+      await send(pubkey, pending.body, { invoice: pending.invoice, paymentHash: pending.paymentHash, preimage });
       clearPendingPayment(fanPubkey, pubkey);
       setPending(undefined);
       setPreimageText('');
