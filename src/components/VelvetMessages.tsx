@@ -63,10 +63,15 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
     const deadline = Date.now() + RECEIPT_WAIT_MS;
     while (Date.now() < deadline && !cancelRef.current) {
       // A failed lookup is not a failed payment. The fan may already have paid, so keep polling.
-      const found = await findReceipt(nostr, pubkey, user.pubkey, priceSats ?? 0, zapRequestId).catch(() => undefined);
+      const found = await findReceipt(nostr, pubkey, user.pubkey, priceSats ?? 0, zapRequestId)
+        .catch((error: unknown) => {
+          console.warn('Velvet: receipt lookup failed, will retry', error);
+          return undefined;
+        });
       if (found) return found;
       await new Promise((resolve) => setTimeout(resolve, RECEIPT_POLL_MS));
     }
+    console.warn('Velvet: no matching receipt for zap request', zapRequestId, 'before the wait ended');
     return undefined;
   };
 
