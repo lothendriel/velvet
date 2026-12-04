@@ -346,7 +346,9 @@ export async function authorServicePubkey(nostr: ReturnType<typeof useNostr>['no
     if (!lud16 && !lud06) return undefined;
     const params = await resolveLnurlPay({ lud16, lud06 }, signal);
     return params.allowsNostr ? params.nostrPubkey : undefined;
-  } catch {
+  } catch (error) {
+    // Logged, so a failed service-key lookup is visible rather than looking like "no payment".
+    console.warn('Velvet: could not read the Lightning service key for', authorPubkey, error);
     return undefined;
   }
 }
