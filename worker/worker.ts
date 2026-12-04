@@ -61,9 +61,14 @@ function json(data: unknown, status = 200, origin = '*'): Response {
   });
 }
 
-/** Only the configured site origin may call the API from a browser. */
+/**
+ * Only the configured site origin may call the API from a browser. If ALLOWED_ORIGIN is unset, no
+ * origin is allowed: the API fails closed rather than falling back to `*`. `*` is only used when set
+ * explicitly, for testing.
+ */
 function corsOrigin(request: Request, env: Env): string {
-  const allowed = env.ALLOWED_ORIGIN ?? '*';
+  const allowed = env.ALLOWED_ORIGIN?.trim();
+  if (!allowed) return 'null';
   if (allowed === '*') return '*';
   return request.headers.get('origin') === allowed ? allowed : 'null';
 }
@@ -85,23 +90,48 @@ function verifyEvent(event: NostrEvent): boolean {
  * Authenticate a request with a NIP-98 Authorization header
  * (`Nostr <base64 event>`). Returns the pubkey, or throws a 401 response.
  */
-async function authenticate(request: Request, url: URL): Promise<string> {
+async function authenticate(request: Request, url: URL, bodyText: string): Promise<string> {
   const header = request.headers.get('authorization') ?? '';
   if (!header.startsWith('Nostr ')) throw json({ error: 'Sign in to continue.' }, 401);
-  let event: NostrEvent;
+  let event: unknown;
   try {
-    event = JSON.parse(atob(header.slice(6).trim())) as NostrEvent;
+    event = JSON.parse(atob(header.slice(6).trim())) as unknown;
   } catch {
     throw json({ error: 'Invalid authorization.' }, 401);
   }
+  // Check the shape before anything else, so a malformed event is a 401, not a server error.
+  if (!isNostrEventShape(event)) throw json({ error: 'Invalid authorization.' }, 401);
   const now = Math.floor(Date.now() / 1000);
-  const tag = (name: string) => event.tags?.find(([n]) => n === name)?.[1];
+  const tag = (name: string) => event.tags.find(([n]) => n === name)?.[1];
   const fresh = Math.abs(now - event.created_at) <= AUTH_WINDOW_SECONDS;
   const matches = event.kind === 27235
     && tag('method') === request.method
     && tag('u') === url.toString();
-  if (!fresh || !matches || !verifyEvent(event)) throw json({ error: 'Authorization failed. Sign in again.' }, 401);
+  // A request with a body must be signed for that exact body. Otherwise a captured header could be
+  // replayed with a different body inside the freshness window.
+  const payloadOk = bodyText === ''
+    ? true
+    : tag('payload') === await sha256Hex(bodyText);
+  if (!fresh || !matches || !payloadOk || !verifyEvent(event)) throw json({ error: 'Authorization failed. Sign in again.' }, 401);
   return event.pubkey;
+}
+
+/** Structural check for an auth event before any field is read. */
+function isNostrEventShape(value: unknown): value is NostrEvent {
+  if (typeof value !== 'object' || value === null) return false;
+  const e = value as Record<string, unknown>;
+  return typeof e.id === 'string'
+    && typeof e.pubkey === 'string'
+    && typeof e.created_at === 'number'
+    && typeof e.kind === 'number'
+    && Array.isArray(e.tags)
+    && e.tags.every((tag) => Array.isArray(tag) && tag.every((part) => typeof part === 'string'))
+    && typeof e.content === 'string'
+    && typeof e.sig === 'string';
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  return bytesToHex(sha256(new TextEncoder().encode(text)));
 }
 
 function moderators(env: Env): Set<string> {
@@ -112,9 +142,14 @@ function randomId(): string {
   return bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
 }
 
-async function readJson(request: Request): Promise<Record<string, unknown>> {
+/** Read the request body as text, refusing anything over the size cap. */
+async function readBody(request: Request): Promise<string> {
   const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) throw json({ error: 'Request is too large.' }, 413);
+  if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) throw json({ error: 'Request is too large.' }, 413);
+  return text;
+}
+
+function parseJson(text: string): Record<string, unknown> {
   try {
     const data: unknown = JSON.parse(text);
     if (typeof data !== 'object' || data === null || Array.isArray(data)) throw new Error('not an object');
@@ -125,9 +160,9 @@ async function readJson(request: Request): Promise<Record<string, unknown>> {
 }
 
 /** Anyone signed in can file a report. */
-async function createReport(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
-  const reporter = await authenticate(request, url);
-  const body = await readJson(request);
+async function createReport(request: Request, env: Env, origin: string, url: URL, bodyText: string): Promise<Response> {
+  const reporter = await authenticate(request, url, bodyText);
+  const body = parseJson(bodyText);
   const targetType = body.targetType;
   const targetRef = typeof body.targetRef === 'string' ? body.targetRef : '';
   const reason = body.reason;
@@ -158,8 +193,8 @@ async function createReport(request: Request, env: Env, origin: string, url: URL
 }
 
 /** Moderator: list open reports, newest first. */
-async function reportQueue(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
-  const moderator = await authenticate(request, url);
+async function reportQueue(request: Request, env: Env, origin: string, url: URL, bodyText: string): Promise<Response> {
+  const moderator = await authenticate(request, url, bodyText);
   if (!moderators(env).has(moderator)) return json({ error: 'Moderators only.' }, 403, origin);
   const rows = await env.DB.prepare('SELECT id, reporter, target_type, target_pubkey, target_ref, reason, details, status, created_at FROM reports WHERE status = ? ORDER BY created_at DESC LIMIT 200')
     .bind('open').all();
@@ -167,10 +202,10 @@ async function reportQueue(request: Request, env: Env, origin: string, url: URL)
 }
 
 /** Moderator: hide or unhide a post or profile, and close related reports. */
-async function moderate(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
-  const moderator = await authenticate(request, url);
+async function moderate(request: Request, env: Env, origin: string, url: URL, bodyText: string): Promise<Response> {
+  const moderator = await authenticate(request, url, bodyText);
   if (!moderators(env).has(moderator)) return json({ error: 'Moderators only.' }, 403, origin);
-  const body = await readJson(request);
+  const body = parseJson(bodyText);
   const action = body.action;
   const targetRef = typeof body.targetRef === 'string' ? body.targetRef : '';
   const reportId = typeof body.reportId === 'string' ? body.reportId : null;
@@ -221,15 +256,15 @@ async function moderate(request: Request, env: Env, origin: string, url: URL): P
 }
 
 /** Signed-in: the caller's own creator application status. */
-async function myApplication(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
-  const pubkey = await authenticate(request, url);
+async function myApplication(request: Request, env: Env, origin: string, url: URL, bodyText: string): Promise<Response> {
+  const pubkey = await authenticate(request, url, bodyText);
   const row = await env.DB.prepare('SELECT status FROM creator_applications WHERE pubkey = ?').bind(pubkey).first<{ status: string }>();
   return json({ status: row?.status ?? 'none' }, 200, origin);
 }
 
 /** Signed-in: apply to be a creator. Re-applying after a rejection puts the application back to pending. */
-async function applyAsCreator(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
-  const pubkey = await authenticate(request, url);
+async function applyAsCreator(request: Request, env: Env, origin: string, url: URL, bodyText: string): Promise<Response> {
+  const pubkey = await authenticate(request, url, bodyText);
   const row = await env.DB.prepare('SELECT status FROM creator_applications WHERE pubkey = ?').bind(pubkey).first<{ status: string }>();
   if (row?.status === 'approved') return json({ status: 'approved' }, 200, origin);
   const now = Math.floor(Date.now() / 1000);
@@ -239,8 +274,8 @@ async function applyAsCreator(request: Request, env: Env, origin: string, url: U
 }
 
 /** Signed-in: withdraw your own creator approval (opt out). Stored as rejected, with a note, and logged. */
-async function withdrawCreator(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
-  const pubkey = await authenticate(request, url);
+async function withdrawCreator(request: Request, env: Env, origin: string, url: URL, bodyText: string): Promise<Response> {
+  const pubkey = await authenticate(request, url, bodyText);
   const row = await env.DB.prepare('SELECT status FROM creator_applications WHERE pubkey = ?').bind(pubkey).first<{ status: string }>();
   // Nothing to withdraw: the account is not approved or pending. Report the current state.
   if (!row || row.status === 'rejected') return json({ status: row?.status ?? 'none' }, 200, origin);
@@ -256,8 +291,8 @@ async function withdrawCreator(request: Request, env: Env, origin: string, url: 
 }
 
 /** Moderator: pending creator applications, oldest first. */
-async function applicationQueue(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
-  const moderator = await authenticate(request, url);
+async function applicationQueue(request: Request, env: Env, origin: string, url: URL, bodyText: string): Promise<Response> {
+  const moderator = await authenticate(request, url, bodyText);
   if (!moderators(env).has(moderator)) return json({ error: 'Moderators only.' }, 403, origin);
   const rows = await env.DB.prepare('SELECT pubkey, status, updated_at FROM creator_applications WHERE status = ? ORDER BY updated_at ASC LIMIT 200')
     .bind('pending').all();
@@ -265,10 +300,10 @@ async function applicationQueue(request: Request, env: Env, origin: string, url:
 }
 
 /** Moderator: approve or reject a creator application. Recorded in the audit log. */
-async function decideApplication(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
-  const moderator = await authenticate(request, url);
+async function decideApplication(request: Request, env: Env, origin: string, url: URL, bodyText: string): Promise<Response> {
+  const moderator = await authenticate(request, url, bodyText);
   if (!moderators(env).has(moderator)) return json({ error: 'Moderators only.' }, 403, origin);
-  const body = await readJson(request);
+  const body = parseJson(bodyText);
   const pubkey = typeof body.pubkey === 'string' ? body.pubkey : '';
   const decision = body.decision;
   if (!HEX64.test(pubkey)) return json({ error: 'Invalid creator.' }, 400, origin);
@@ -289,8 +324,8 @@ async function decideApplication(request: Request, env: Env, origin: string, url
 }
 
 /** Moderator: every hidden post and profile, most recent first, so hides can be reversed. */
-async function hiddenQueue(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
-  const moderator = await authenticate(request, url);
+async function hiddenQueue(request: Request, env: Env, origin: string, url: URL, bodyText: string): Promise<Response> {
+  const moderator = await authenticate(request, url, bodyText);
   if (!moderators(env).has(moderator)) return json({ error: 'Moderators only.' }, 403, origin);
   // Permanently deleted items are excluded, since they cannot be restored.
   const rows = await env.DB.prepare('SELECT target_ref, target_type, hidden_by, reason, created_at FROM hidden WHERE deleted = 0 ORDER BY created_at DESC LIMIT 500').all();
@@ -298,8 +333,8 @@ async function hiddenQueue(request: Request, env: Env, origin: string, url: URL)
 }
 
 /** Moderator: approved creators, most recently approved first, so approvals can be revoked. */
-async function approvedQueue(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
-  const moderator = await authenticate(request, url);
+async function approvedQueue(request: Request, env: Env, origin: string, url: URL, bodyText: string): Promise<Response> {
+  const moderator = await authenticate(request, url, bodyText);
   if (!moderators(env).has(moderator)) return json({ error: 'Moderators only.' }, 403, origin);
   const rows = await env.DB.prepare('SELECT pubkey, status, updated_at FROM creator_applications WHERE status = ? ORDER BY updated_at DESC LIMIT 500')
     .bind('approved').all();
@@ -319,8 +354,8 @@ async function approvedCreators(env: Env, origin: string): Promise<Response> {
 }
 
 /** Signed-in: whether the caller is a moderator. Used to show moderator-only links. */
-async function moderatorStatus(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
-  const pubkey = await authenticate(request, url);
+async function moderatorStatus(request: Request, env: Env, origin: string, url: URL, bodyText: string): Promise<Response> {
+  const pubkey = await authenticate(request, url, bodyText);
   return json({ moderator: moderators(env).has(pubkey) }, 200, origin);
 }
 
@@ -345,19 +380,22 @@ export default {
     if (request.method === 'OPTIONS') return json({}, 204, origin);
 
     try {
-      if (url.pathname === '/api/reports' && request.method === 'POST') return await createReport(request, env, origin, url);
-      if (url.pathname === '/api/moderation/queue' && request.method === 'GET') return await reportQueue(request, env, origin, url);
-      if (url.pathname === '/api/moderation/actions' && request.method === 'POST') return await moderate(request, env, origin, url);
+      // Read the body once, with a size cap, so every handler authenticates against the same bytes.
+      // GET requests have no body, so their text is empty.
+      const bodyText = request.method === 'GET' ? '' : await readBody(request);
+      if (url.pathname === '/api/reports' && request.method === 'POST') return await createReport(request, env, origin, url, bodyText);
+      if (url.pathname === '/api/moderation/queue' && request.method === 'GET') return await reportQueue(request, env, origin, url, bodyText);
+      if (url.pathname === '/api/moderation/actions' && request.method === 'POST') return await moderate(request, env, origin, url, bodyText);
       if (url.pathname === '/api/hidden' && request.method === 'GET') return await hiddenList(env, origin);
-      if (url.pathname === '/api/moderation/status' && request.method === 'GET') return await moderatorStatus(request, env, origin, url);
-      if (url.pathname === '/api/creators/application' && request.method === 'GET') return await myApplication(request, env, origin, url);
-      if (url.pathname === '/api/creators/application' && request.method === 'POST') return await applyAsCreator(request, env, origin, url);
-      if (url.pathname === '/api/creators/withdraw' && request.method === 'POST') return await withdrawCreator(request, env, origin, url);
+      if (url.pathname === '/api/moderation/status' && request.method === 'GET') return await moderatorStatus(request, env, origin, url, bodyText);
+      if (url.pathname === '/api/creators/application' && request.method === 'GET') return await myApplication(request, env, origin, url, bodyText);
+      if (url.pathname === '/api/creators/application' && request.method === 'POST') return await applyAsCreator(request, env, origin, url, bodyText);
+      if (url.pathname === '/api/creators/withdraw' && request.method === 'POST') return await withdrawCreator(request, env, origin, url, bodyText);
       if (url.pathname === '/api/creators/approved' && request.method === 'GET') return await approvedCreators(env, origin);
-      if (url.pathname === '/api/moderation/applications' && request.method === 'GET') return await applicationQueue(request, env, origin, url);
-      if (url.pathname === '/api/moderation/applications' && request.method === 'POST') return await decideApplication(request, env, origin, url);
-      if (url.pathname === '/api/moderation/approved' && request.method === 'GET') return await approvedQueue(request, env, origin, url);
-      if (url.pathname === '/api/moderation/hidden' && request.method === 'GET') return await hiddenQueue(request, env, origin, url);
+      if (url.pathname === '/api/moderation/applications' && request.method === 'GET') return await applicationQueue(request, env, origin, url, bodyText);
+      if (url.pathname === '/api/moderation/applications' && request.method === 'POST') return await decideApplication(request, env, origin, url, bodyText);
+      if (url.pathname === '/api/moderation/approved' && request.method === 'GET') return await approvedQueue(request, env, origin, url, bodyText);
+      if (url.pathname === '/api/moderation/hidden' && request.method === 'GET') return await hiddenQueue(request, env, origin, url, bodyText);
       return json({ error: 'Not found.' }, 404, origin);
     } catch (error) {
       // A thrown Response is an intentional error (auth, validation).

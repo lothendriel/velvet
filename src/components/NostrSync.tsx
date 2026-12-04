@@ -41,7 +41,6 @@ export function NostrSync() {
               }));
 
             if (fetchedRelays.length > 0) {
-              console.log('Syncing relay list from Nostr:', fetchedRelays);
               updateConfig((current) => ({
                 ...current,
                 relayMetadata: {
@@ -78,7 +77,6 @@ export function NostrSync() {
             const fetchedServers = parseBlossomServerList(event);
 
             if (fetchedServers.length > 0) {
-              console.log('Syncing Blossom server list from Nostr:', fetchedServers);
               updateConfig((current) => ({
                 ...current,
                 blossomServerMetadata: {

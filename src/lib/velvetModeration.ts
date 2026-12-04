@@ -30,16 +30,24 @@ export interface ModerationReport {
   created_at: number;
 }
 
+/** SHA-256 of a string as lowercase hex. Used to bind a signed auth event to its request body. */
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 /**
- * Build a NIP-98 HTTP auth header for a request. The signer signs an event that
- * names the method and full URL. The Worker checks that event before it trusts
- * the request.
+ * Build a NIP-98 HTTP auth header for a request. The signer signs an event that names the method,
+ * the full URL, and, when there is a body, a `payload` tag with the body's SHA-256. The Worker checks
+ * all of these, so a captured header cannot be replayed with a different body.
  */
-export async function authHeader(signer: NostrSigner, method: string, url: string): Promise<string> {
+export async function authHeader(signer: NostrSigner, method: string, url: string, bodyText?: string): Promise<string> {
+  const tags: string[][] = [['u', url], ['method', method]];
+  if (bodyText !== undefined) tags.push(['payload', await sha256Hex(bodyText)]);
   const event = await signer.signEvent({
     kind: 27235,
     content: '',
-    tags: [['u', url], ['method', method]],
+    tags,
     created_at: Math.floor(Date.now() / 1000),
   } as Omit<NostrEvent, 'id' | 'pubkey' | 'sig'>);
   return `Nostr ${btoa(JSON.stringify(event))}`;
@@ -49,9 +57,10 @@ async function request<T>(signer: NostrSigner | undefined, method: 'GET' | 'POST
   // The Worker compares the signed `u` tag with its full request URL, so sign the absolute URL.
   const url = new URL(`${MODERATION_API}${path}`, window.location.origin).toString();
   const headers: Record<string, string> = {};
-  if (signer) headers.authorization = await authHeader(signer, method, url);
-  if (body !== undefined) headers['content-type'] = 'application/json';
-  const response = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const bodyText = body === undefined ? undefined : JSON.stringify(body);
+  if (signer) headers.authorization = await authHeader(signer, method, url, bodyText);
+  if (bodyText !== undefined) headers['content-type'] = 'application/json';
+  const response = await fetch(url, { method, headers, body: bodyText });
   const data: unknown = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message = typeof data === 'object' && data !== null && 'error' in data && typeof data.error === 'string' ? data.error : 'Request failed. Try again.';

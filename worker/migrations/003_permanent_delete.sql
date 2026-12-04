@@ -1,5 +1,8 @@
--- Migration 003: permanent delete for hidden posts. A deleted post stays hidden and cannot be restored.
--- Run once in the D1 Console for velvet-moderation. Safe to run on a database created from schema.sql.
+-- Migration 003: removal of hidden posts from Velvet. A removed post stays hidden and cannot be restored.
+-- Velvet cannot delete the Nostr event itself.
+-- Run ONCE, and only on a database created before this migration existed. NOT safe to re-run:
+-- ALTER TABLE ADD COLUMN fails if the column exists, and the actions table is rebuilt with DROP TABLE.
+-- Databases created from the current schema.sql already have the deleted column and must not run this.
 
 -- Mark hidden rows that were permanently deleted. Deleted rows are never restored.
 ALTER TABLE hidden ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;

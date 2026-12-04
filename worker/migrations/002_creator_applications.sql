@@ -1,5 +1,8 @@
 -- Migration 002: creator applications, and creator approve/reject entries in the audit log.
--- Run once in the D1 Console for velvet-moderation. Safe to run on a database created from schema.sql.
+-- Run ONCE, and only on a database created before this migration existed (from an older schema).
+-- NOT safe to re-run: the actions table is rebuilt with DROP TABLE, and the CREATE TABLE actions_new
+-- fails if it already exists. Databases created from the current schema.sql already include this
+-- migration and must not run it.
 
 CREATE TABLE IF NOT EXISTS creator_applications (
   pubkey TEXT PRIMARY KEY,

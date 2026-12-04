@@ -126,7 +126,8 @@ Creators choose their media servers with the standard BUD-03 user server list, k
 
 Velvet moderation runs on its own API (`worker/worker.ts`), not on Nostr relays.
 
-- **Auth:** write requests carry a NIP-98 HTTP auth event (kind `27235`, `u` and `method` tags) in the `Authorization: Nostr <base64>` header. The Worker checks the signature, method, URL, and a 60-second freshness window.
+- **Auth:** requests carry a NIP-98 HTTP auth event (kind `27235`, `u` and `method` tags) in the `Authorization: Nostr <base64>` header. The Worker checks the shape, signature, method, URL, and a 60-second freshness window. A request with a body also needs a `payload` tag holding the SHA-256 (hex) of the exact body bytes, so a captured header cannot be replayed with another body.
+- **CORS:** the Worker allows only the origin in `ALLOWED_ORIGIN`. If that variable is unset, no browser origin is allowed.
 - **Reports** (`POST /api/reports`): any signed-in user. Fields: `targetType` (`post` or `profile`), `targetRef` (post address or pubkey), `reason`, and optional `details`. One open report per reporter and target.
 - **Queue, actions, hidden list:** moderators only (`MODERATOR_PUBKEYS` in `wrangler.jsonc`). `GET /api/hidden` is public and lists hidden posts and profiles.
 - Hiding does not delete Nostr events. It only changes what Velvet shows.
