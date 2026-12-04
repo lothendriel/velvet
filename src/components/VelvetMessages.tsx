@@ -41,6 +41,9 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const [qrUrl, setQrUrl] = useState('');
   const [copied, setCopied] = useState(false);
   const [waitingForPayment, setWaitingForPayment] = useState(false);
+  // A payment whose receipt has not been found yet. Kept so the fan can check again without paying twice.
+  const [pending, setPending] = useState<{ zapRequestId: string; body: string; amount: number } | undefined>();
+  const [waitingExpired, setWaitingExpired] = useState(false);
   const cancelRef = useRef(false);
 
   useEffect(() => () => { cancelRef.current = true; }, []);
@@ -49,7 +52,8 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
 
   const priceSats = price.data;
   const isPaid = priceSats !== undefined;
-  const canSend = text.trim().length > 0 && !busy;
+  // While a payment is pending, send is blocked, so a second click cannot create a second invoice.
+  const canSend = text.trim().length > 0 && !busy && !pending;
   const fanBlock = useFanBlock(pubkey, user.pubkey, priceSats);
   const remaining = fanBlock.data?.active?.remaining;
   const activeBlockId = fanBlock.data?.active?.id;
@@ -106,18 +110,45 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
         setQrUrl(await QRCode.toDataURL(prepared.invoice.toUpperCase(), { width: 240, margin: 1 }));
       }
       setWaitingForPayment(true);
+      // Keep this payment so a paid invoice can be checked again without creating a new one.
+      setPending({ zapRequestId: prepared.zapRequest.id, body, amount: priceSats });
 
       const receiptId = await waitForReceipt(prepared.zapRequest.id);
       if (!receiptId) {
-        throw new Error('Payment not detected yet. Your message was not sent. Try again once you have paid.');
+        // The message is not lost. The fan can check again with the same payment, and should not pay again.
+        setWaitingExpired(true);
+        return;
       }
       await send(pubkey, body, receiptId);
+      setPending(undefined);
       finish();
     } catch (error) {
       toast({ title: 'Message not sent', description: error instanceof Error ? error.message : 'Unknown error', variant: 'destructive' });
     } finally {
       setBusy(false);
       setWaitingForPayment(false);
+    }
+  };
+
+  /** Look again for the receipt of a payment already made. Sends the saved message if it is found. */
+  const checkPendingPayment = async () => {
+    if (!pending) return;
+    setBusy(true);
+    try {
+      const receiptId = await findReceipt(nostr, pubkey, user.pubkey, pending.amount, pending.zapRequestId).catch(() => undefined);
+      if (!receiptId) {
+        toast({ title: 'Payment not found yet', description: 'Your payment is not visible to Velvet yet. Wait a minute and check again. Do not pay a second time.' });
+        return;
+      }
+      await send(pubkey, pending.body, receiptId);
+      setPending(undefined);
+      setWaitingExpired(false);
+      setWaitingForPayment(false);
+      finish();
+    } catch (error) {
+      toast({ title: 'Message not sent', description: error instanceof Error ? error.message : 'Unknown error', variant: 'destructive' });
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -176,8 +207,22 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
           </div>
         </div>
       )}
-      {waitingForPayment && !invoice && (
-        <p className="text-sm text-muted-foreground"><Loader2 className="spin" size={13} /> Waiting for your payment to confirm…</p>
+      {waitingForPayment && !invoice && !waitingExpired && (
+        <p role="status" className="text-sm text-muted-foreground"><Loader2 className="spin" size={13} /> Waiting for your payment to confirm. This can take a minute.</p>
+      )}
+      {waitingExpired && pending && (
+        <div role="status" className="grid gap-2 rounded-md border p-3 text-sm">
+          <p><strong>We have not found your payment yet.</strong> Your message of {pending.amount.toLocaleString()} sats is saved and has not been sent.</p>
+          <p className="text-muted-foreground">If your wallet says the payment went through, the creator's Lightning service may still be publishing the receipt. Check again in a minute. Do not pay a second time.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" onClick={() => void checkPendingPayment()} disabled={busy}>
+              {busy ? <Loader2 className="spin" size={14} /> : null} I’ve paid, check again
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => { setPending(undefined); setWaitingExpired(false); setWaitingForPayment(false); setInvoice(null); setQrUrl(''); }} disabled={busy}>
+              Cancel this message
+            </Button>
+          </div>
+        </div>
       )}
     </div>
   );
