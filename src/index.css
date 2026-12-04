@@ -616,6 +616,21 @@
 .guidelines-card ul li::marker { color:var(--primary); }
 .guidelines-card p { margin:0; color:var(--muted-foreground); font-size:13px; line-height:1.65; }
 .guidelines-enforcement { margin-top:14px; display:flex; flex-direction:column; gap:10px; }
+/* Post action bar: reactions on the left, reply and report on the right. */
+.velvet-post-actions { margin-top:10px; padding-top:10px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:10px; }
+.velvet-action-row { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.velvet-action-end { display:flex; align-items:center; gap:4px; margin-left:auto; }
+.velvet-reactions { display:flex; align-items:center; gap:6px; }
+.velvet-reaction { display:inline-flex; align-items:center; justify-content:center; min-width:36px; height:32px; padding:0 9px; border-radius:999px; border:1px solid var(--border); background:var(--muted); color:var(--foreground); font-size:15px; line-height:1; cursor:pointer; transition:background-color .15s ease, border-color .15s ease, transform .15s ease; }
+.velvet-reaction:hover { border-color:var(--primary); }
+.velvet-reaction:active { transform:scale(.96); }
+.velvet-reaction:focus-visible { outline:2px solid var(--ring, var(--primary)); outline-offset:2px; }
+.velvet-reaction:disabled { cursor:default; }
+.velvet-reaction-active { border-color:var(--primary); background:color-mix(in srgb, var(--primary) 18%, transparent); }
+.velvet-action { display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 10px; border:0; border-radius:8px; background:transparent; color:var(--muted-foreground); font-size:12px; font-weight:550; cursor:pointer; transition:color .15s ease, background-color .15s ease; }
+.velvet-action:hover { color:var(--foreground); background:var(--muted); }
+.velvet-action:focus-visible { outline:2px solid var(--ring, var(--primary)); outline-offset:2px; }
+.velvet-action[aria-expanded="true"] { color:var(--primary); }
 .velvet-action-danger { color:var(--destructive, #e5484d); }
 .velvet-action-danger:hover,.velvet-action-danger:focus-visible { color:var(--destructive, #e5484d); }
 .velvet-url-add { display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap; padding:12px; border:1px dashed var(--border); border-radius:10px; }

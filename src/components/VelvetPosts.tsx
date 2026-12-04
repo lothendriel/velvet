@@ -182,21 +182,28 @@ function MediaGrid({ media }: { media: VelvetMedia[] }) {
 }
 
 /** Reply and reaction actions. Only logged-in users can use them; Velvet only allows replies and reactions from regular users. */
-function PostActions({ post }: { post: VelvetPost }) {
+function PostActions({ post, isAuthor }: { post: VelvetPost; isAuthor: boolean }) {
   const { user } = useCurrentUser();
   const { mutateAsync: publish, isPending } = useNostrPublish();
   const queryClient = useQueryClient();
   const [replying, setReplying] = useState(false);
   const [reply, setReply] = useState('');
-  const [liked, setLiked] = useState(false);
+  const [reacted, setReacted] = useState<Set<string>>(() => new Set());
   const [message, setMessage] = useState('');
 
-  const react = async () => {
-    if (!user || liked) return;
+  // Simple reactions, published as standard NIP-25 kind 7 events with the emoji as content.
+  const REACTIONS: { emoji: string; label: string }[] = [
+    { emoji: '❤️', label: 'Heart' },
+    { emoji: '😄', label: 'Smile' },
+    { emoji: '🍆', label: 'Eggplant' },
+  ];
+
+  const react = async (emoji: string) => {
+    if (!user || reacted.has(emoji)) return;
     setMessage('');
     try {
-      await publish({ kind: 7, content: '+', tags: [['e', post.event.id], ['p', post.event.pubkey], ['a', post.address], ['k', String(VELVET_POST_KIND)]] });
-      setLiked(true);
+      await publish({ kind: 7, content: emoji, tags: [['e', post.event.id], ['p', post.event.pubkey], ['a', post.address], ['k', String(VELVET_POST_KIND)]] });
+      setReacted((current) => new Set(current).add(emoji));
     } catch {
       setMessage('Reaction did not publish. Check your relay connection.');
     }
@@ -234,12 +241,30 @@ function PostActions({ post }: { post: VelvetPost }) {
   return (
     <div className="velvet-post-actions">
       <div className="velvet-action-row">
-        <button type="button" className={`velvet-action ${liked ? 'velvet-action-active' : ''}`} onClick={() => void react()} disabled={liked || isPending} aria-label={liked ? 'Reacted' : 'React to this post'}>
-          {liked ? 'Reacted' : 'React'}
-        </button>
-        <button type="button" className="velvet-action" onClick={() => setReplying((open) => !open)} aria-expanded={replying} aria-label="Reply to this post">
-          <MessageCircle size={14} /> Reply
-        </button>
+        <div className="velvet-reactions" role="group" aria-label="React to this post">
+          {REACTIONS.map(({ emoji, label }) => {
+            const done = reacted.has(emoji);
+            return (
+              <button
+                key={emoji}
+                type="button"
+                className={`velvet-reaction ${done ? 'velvet-reaction-active' : ''}`}
+                onClick={() => void react(emoji)}
+                disabled={done || isPending}
+                aria-label={done ? `${label} reaction sent` : `React with ${label.toLowerCase()}`}
+                aria-pressed={done}
+              >
+                <span aria-hidden="true">{emoji}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="velvet-action-end">
+          <button type="button" className="velvet-action" onClick={() => setReplying((open) => !open)} aria-expanded={replying} aria-label="Reply to this post">
+            <MessageCircle size={14} /> Reply
+          </button>
+          {!isAuthor && user && <ReportButton targetType="post" targetRef={post.address} />}
+        </div>
       </div>
       {replying && (
         <div className="velvet-reply-box">
@@ -352,8 +377,7 @@ export function VelvetPostCard({ post, showAuthor = false }: { post: VelvetPost;
       )}
       {post.access === 'locked' && !unlocked && !isAuthor && <UnlockButton post={post} />}
       {isAuthor && post.section !== 'posts' && <div className="velvet-post-actions"><div className="velvet-action-row"><RemoveMediaButton post={post} /></div></div>}
-      {!isAuthor && user && <div className="velvet-post-actions"><div className="velvet-action-row"><ReportButton targetType="post" targetRef={post.address} /></div></div>}
-      <PostActions post={post} />
+      <PostActions post={post} isAuthor={isAuthor} />
     </article>
   );
 }
