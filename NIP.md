@@ -111,8 +111,14 @@ Message blocks are paid with a plain BOLT11 invoice from the creator's Lightning
 
 ## Known limits
 
-- A grant can only be issued by the creator's client, which holds the vault. A fan's unlock completes when the creator's client is online and sees the receipt.
-- A fan who has the content key can keep it or share it. Revoking access does not remove past access.
+These are design limits of the current version. They are documented, not fixed.
+
+- **Grants depend on the creator's client.** A grant can only be issued by the creator's client, which holds the vault. A fan's unlock completes when the creator's client is online and sees the receipt.
+- **Grant issuance reads a bounded set of receipts.** The creator's client reads at most 200 receipts per locked post when it issues grants. A fan whose receipt falls outside that set gets no grant until the set changes. Grant failures are retried on the next render and are not shown to the creator.
+- **Content keys can be shared.** Each locked post has one content key, and every paying fan receives it. A fan can publish the key, which unlocks the post for anyone. Revoking access does not remove past access. Velvet does not prevent this.
+- **Message send times are chosen by the sender.** A message's `created_at` is set by the sender and is not checked against any relay or service. A sender can backdate a message into a block that still has unused messages, but only within that block's quota and 30-day window. A block's start time comes from the invoice, which is covered by its signature. Only the message timing is unverified.
+- **Paid messages need the creator's Lightning service to support LUD-21.** Messages are settled by asking the service whether the invoice is paid. Creators on services without this check cannot take paid messages.
+- **Message checks can be unknown.** When a payment check cannot complete (for example, the service is unreachable), the message stays hidden and is counted as pending. It is not treated as unpaid, and it is not treated as paid.
 
 ## Media servers (standard kind 10063, not a Velvet kind)
 
