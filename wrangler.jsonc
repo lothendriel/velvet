@@ -17,6 +17,5 @@
   ],
   "vars": {
     "MODERATOR_PUBKEYS": "0155373ac79b7ffb0f586c3e68396f9e82d46f7afe7016d46ed9ca46ba3e1bed",
-    "ALLOWED_ORIGIN": "REPLACE_WITH_YOUR_SITE_ORIGIN"
   }
 }
