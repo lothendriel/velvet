@@ -667,3 +667,4 @@
   .velvet-relay-led-checking .velvet-relay-led-dot { animation: velvet-led-pulse 1.2s ease-in-out infinite; }
 }
 @keyframes velvet-led-pulse { 0%,100% { opacity:0.35; } 50% { opacity:1; } }
+.velvet-relay-led-provisional .velvet-relay-led-dot { opacity:0.6; }

@@ -23,6 +23,8 @@ export interface RelayHealth {
   successes: number;
   /** Total probes in the rolling window. */
   samples: number;
+  /** True until enough probes exist to confirm the status. The light is still shown. */
+  provisional: boolean;
 }
 
 /** A successful probe slower than this counts as degraded. */
@@ -129,8 +131,18 @@ export function summarize(history: ProbeResult[]): RelayHealth {
   const latest = [...history].reverse().find((r) => r.ok);
   const latencyMs = latest?.latencyMs;
 
-  const base = { latencyMs, consecutiveFailures, successes, samples };
-  if (samples < 3) return { ...base, status: 'checking' };
+  const base = { latencyMs, consecutiveFailures, successes, samples, provisional: samples < MIN_CONFIRMED_SAMPLES };
+
+  // Nothing yet: keep checking.
+  if (samples === 0) return { ...base, status: 'checking' };
+
+  // One or two samples: show the provisional result from the latest probe.
+  if (samples < MIN_CONFIRMED_SAMPLES) {
+    const latestOk = history[history.length - 1].ok;
+    if (!latestOk) return { ...base, status: 'offline' };
+    const slow = (latestOk && (latest?.latencyMs ?? 0) > SLOW_THRESHOLD_MS);
+    return { ...base, status: slow ? 'degraded' : 'online' };
+  }
 
   const ratio = successes / samples;
   if (consecutiveFailures >= 2 || ratio < 0.5) return { ...base, status: 'offline' };
@@ -141,11 +153,15 @@ export function summarize(history: ProbeResult[]): RelayHealth {
   return { ...base, status: 'online' };
 }
 
+/** Samples needed before a status is treated as confirmed rather than provisional. */
+export const MIN_CONFIRMED_SAMPLES = 3;
+
 /** Human-readable label. Always shown beside the light, so status never depends on colour. */
 export function healthLabel(health: RelayHealth | undefined): string {
   if (!health || health.status === 'checking') return 'Checking…';
   const latency = health.latencyMs !== undefined && health.status !== 'offline' ? ` · ${health.latencyMs} ms` : '';
-  if (health.status === 'online') return `Online${latency}`;
-  if (health.status === 'degraded') return `Degraded${latency}`;
-  return 'Offline';
+  const suffix = health.provisional ? ' (checking)' : '';
+  if (health.status === 'online') return `Online${latency}${suffix}`;
+  if (health.status === 'degraded') return `Degraded${latency}${suffix}`;
+  return `Offline${suffix}`;
 }

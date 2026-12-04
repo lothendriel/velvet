@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
 import { nextHealth, runProbe, summarize, type ProbeResult, type RelayHealth } from '@/lib/relayHealth';
 
-/** Time between probes for one relay. */
+/** Time between probes for one relay, once the status is confirmed. */
 const PROBE_INTERVAL_MS = 30_000;
+
+/** Faster re-checks while a status is still provisional, so it settles quickly. */
+const EARLY_INTERVAL_MS = 5_000;
 
 /** Backoff after a failed probe, capped, so a dead relay isn't hammered. */
 const MAX_BACKOFF_MS = 5 * 60_000;
 
-const INITIAL: RelayHealth = { status: 'checking', consecutiveFailures: 0, successes: 0, samples: 0 };
+const INITIAL: RelayHealth = { status: 'checking', consecutiveFailures: 0, successes: 0, samples: 0, provisional: true };
 
 /**
  * Health for each relay URL, from a rolling window of probes. Each relay runs its
@@ -36,9 +39,12 @@ export function useRelayHealth(urls: string[]): Record<string, RelayHealth> {
       histories.set(url, history);
       const summary = summarize(history);
       setHealth((current) => ({ ...current, [url]: summary }));
-      // Back off while failing; check on the normal cadence when healthy.
+      // Re-check quickly while provisional, back off while failing, and use the normal cadence otherwise.
       const failures = summary.consecutiveFailures;
-      const delay = failures === 0 ? PROBE_INTERVAL_MS : Math.min(PROBE_INTERVAL_MS * 2 ** failures, MAX_BACKOFF_MS);
+      let delay: number;
+      if (failures > 0) delay = Math.min(PROBE_INTERVAL_MS * 2 ** failures, MAX_BACKOFF_MS);
+      else if (summary.provisional) delay = EARLY_INTERVAL_MS;
+      else delay = PROBE_INTERVAL_MS;
       schedule(url, delay);
     };
 
