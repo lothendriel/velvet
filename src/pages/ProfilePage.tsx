@@ -17,6 +17,8 @@ import { CREATOR_LIST, listIsSelfDeclared } from '@/lib/velvetCreator';
 import { useApprovedCreators } from '@/hooks/useApprovedCreators';
 import { useCreatorApplication } from '@/hooks/useCreatorApplication';
 import { ReportButton } from '@/components/ReportButton';
+import { TipButton } from '@/components/VelvetTips';
+import { MessageCreatorPanel, MessageInbox, MessagePriceEditor } from '@/components/VelvetMessages';
 const FAVORITES_LIST = 'velvet-favorite-creators';
 
 function parseFavorites(event: NostrEvent | undefined, owner: string): string[] {
@@ -288,6 +290,14 @@ export function ProfilePage({ pubkey }: ProfilePageProps) {
       </section>
 
       {isCreator ? <>
+        <section className="profile-section" aria-label="Support this creator">
+          <div className="profile-actions">
+            {!isOwnProfile && user && <TipButton pubkey={pubkey} className="secondary-button" />}
+          </div>
+          {!isOwnProfile && <MessageCreatorPanel pubkey={pubkey} />}
+          {isOwnProfile && <MessagePriceEditor pubkey={pubkey} />}
+          {isOwnProfile && <MessageInbox />}
+        </section>
         <div className="creator-profile-tabs" role="tablist" aria-label="Creator profile sections">
           {CREATOR_TABS.map(({ id, label, icon: Icon }) => (
             <button key={id} id={`tab-${id}`} type="button" role="tab" aria-selected={creatorTab === id} aria-controls={`panel-${id}`} tabIndex={creatorTab === id ? 0 : -1} className={creatorTab === id ? 'creator-tab-active' : undefined} onClick={() => selectCreatorTab(id)} onKeyDown={(event) => handleTabKey(event, id)}>

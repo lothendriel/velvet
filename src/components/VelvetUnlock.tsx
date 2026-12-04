@@ -336,7 +336,7 @@ export function useGrantIssuer(pubkey: string | undefined, lockedPosts: VelvetPo
  * The Lightning service's Nostr pubkey, as advertised in the author's LNURL-pay response.
  * Receipts must be signed by this key to count as payment.
  */
-async function authorServicePubkey(nostr: ReturnType<typeof useNostr>['nostr'], authorPubkey: string, signal?: AbortSignal): Promise<string | undefined> {
+export async function authorServicePubkey(nostr: ReturnType<typeof useNostr>['nostr'], authorPubkey: string, signal?: AbortSignal): Promise<string | undefined> {
   const [profile] = await nostr.query([{ kinds: [0], authors: [authorPubkey], limit: 1 }], { signal: signal ?? AbortSignal.timeout(5000) });
   if (!profile) return undefined;
   try {

@@ -47,6 +47,7 @@ import { VELVET_GRANT_KIND } from '@/lib/velvetUnlock';
 import { keyFromBase64 } from '@/lib/velvetCrypto';
 import { UnlockButton, useGrantIssuer } from '@/components/VelvetUnlock';
 import { ReportButton } from '@/components/ReportButton';
+import { TipButton } from '@/components/VelvetTips';
 import { useVelvetHidden } from '@/hooks/useVelvetHidden';
 
 const MAX_BODY = 5000;
@@ -270,6 +271,7 @@ function PostActions({ post, isAuthor }: { post: VelvetPost; isAuthor: boolean }
           <button type="button" className="velvet-action" onClick={() => setReplying((open) => !open)} aria-expanded={replying} aria-label="Reply to this post">
             <MessageCircle size={14} /> Reply
           </button>
+          {!isAuthor && user && <TipButton pubkey={post.event.pubkey} className="velvet-action" />}
           {!isAuthor && user && <ReportButton targetType="post" targetRef={post.address} />}
         </div>
       </div>
