@@ -91,3 +91,5 @@ A Nostr creator list (`velvet-adult-creators`) is a self-declaration. Velvet sho
 - `GET /api/creators/application`: the caller's own status (`none`, `pending`, `approved`, `rejected`).
 - `GET /api/creators/approved`: public list of approved pubkeys. The directory and creator layouts use it.
 - `GET /api/moderation/applications` and `POST /api/moderation/applications`: moderators list pending applications and approve or reject them. Each decision is written to the audit log.
+- `GET /api/moderation/approved`: moderators list approved creators, for revoking.
+- Revoking uses `POST /api/moderation/applications` with `decision: "revoked"`. The account is stored as `rejected` with the note "Approval revoked" and logged as a rejection.

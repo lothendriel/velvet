@@ -94,8 +94,15 @@ export function fetchApplicationQueue(signer: NostrSigner): Promise<{ applicatio
   return request(signer, 'GET', '/api/moderation/applications');
 }
 
-export function decideApplication(signer: NostrSigner, input: { pubkey: string; decision: 'approved' | 'rejected' }) {
+export type CreatorDecision = 'approved' | 'rejected' | 'revoked';
+
+export function decideApplication(signer: NostrSigner, input: { pubkey: string; decision: CreatorDecision }) {
   return request<{ ok: boolean }>(signer, 'POST', '/api/moderation/applications', input);
+}
+
+/** Moderator: currently approved creators, for revoking. */
+export function fetchApprovedQueue(signer: NostrSigner): Promise<{ creators: { pubkey: string; updated_at: number }[] }> {
+  return request(signer, 'GET', '/api/moderation/approved');
 }
 
 /** Whether the signed-in account is a Velvet moderator. The Worker decides, not the browser. */

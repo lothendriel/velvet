@@ -245,16 +245,29 @@ async function decideApplication(request: Request, env: Env, origin: string, url
   const pubkey = typeof body.pubkey === 'string' ? body.pubkey : '';
   const decision = body.decision;
   if (!HEX64.test(pubkey)) return json({ error: 'Invalid creator.' }, 400, origin);
-  if (decision !== 'approved' && decision !== 'rejected') return json({ error: 'Choose approve or reject.' }, 400, origin);
+  // 'revoked' removes an existing approval. It is stored as rejected, and logged as a revocation.
+  if (decision !== 'approved' && decision !== 'rejected' && decision !== 'revoked') return json({ error: 'Choose approve, reject, or revoke.' }, 400, origin);
+  const status = decision === 'revoked' ? 'rejected' : decision;
+  const note = decision === 'revoked' ? 'Approval revoked' : '';
+  const action = decision === 'approved' ? 'approve_creator' : 'reject_creator';
   const now = Math.floor(Date.now() / 1000);
   // Upsert, so a moderator can approve or reject an account that has not applied (for example, by npub).
   await env.DB.batch([
-    env.DB.prepare('INSERT INTO creator_applications (pubkey, status, decided_by, note, updated_at) VALUES (?, ?, ?, \'\', ?) ON CONFLICT(pubkey) DO UPDATE SET status = excluded.status, decided_by = excluded.decided_by, updated_at = excluded.updated_at')
-      .bind(pubkey, decision, moderator, now),
-    env.DB.prepare('INSERT INTO actions (id, moderator, action, target_ref, report_id, note, created_at) VALUES (?, ?, ?, ?, NULL, \'\', ?)')
-      .bind(randomId(), moderator, decision === 'approved' ? 'approve_creator' : 'reject_creator', pubkey, now),
+    env.DB.prepare('INSERT INTO creator_applications (pubkey, status, decided_by, note, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(pubkey) DO UPDATE SET status = excluded.status, decided_by = excluded.decided_by, note = excluded.note, updated_at = excluded.updated_at')
+      .bind(pubkey, status, moderator, note, now),
+    env.DB.prepare('INSERT INTO actions (id, moderator, action, target_ref, report_id, note, created_at) VALUES (?, ?, ?, ?, NULL, ?, ?)')
+      .bind(randomId(), moderator, action, pubkey, note, now),
   ]);
   return json({ ok: true }, 200, origin);
+}
+
+/** Moderator: approved creators, most recently approved first, so approvals can be revoked. */
+async function approvedQueue(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
+  const moderator = await authenticate(request, url);
+  if (!moderators(env).has(moderator)) return json({ error: 'Moderators only.' }, 403, origin);
+  const rows = await env.DB.prepare('SELECT pubkey, status, updated_at FROM creator_applications WHERE status = ? ORDER BY updated_at DESC LIMIT 500')
+    .bind('approved').all();
+  return json({ creators: rows.results }, 200, origin);
 }
 
 /** Public: approved creator pubkeys. The directory only lists these. */
@@ -306,6 +319,7 @@ export default {
       if (url.pathname === '/api/creators/approved' && request.method === 'GET') return await approvedCreators(env, origin);
       if (url.pathname === '/api/moderation/applications' && request.method === 'GET') return await applicationQueue(request, env, origin, url);
       if (url.pathname === '/api/moderation/applications' && request.method === 'POST') return await decideApplication(request, env, origin, url);
+      if (url.pathname === '/api/moderation/approved' && request.method === 'GET') return await approvedQueue(request, env, origin, url);
       return json({ error: 'Not found.' }, 404, origin);
     } catch (error) {
       // A thrown Response is an intentional error (auth, validation).

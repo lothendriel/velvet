@@ -12,6 +12,7 @@ Dates are when the change landed in git.
 - **Browser extension login** was removed from the account menu. It remains available in the login flow.
 
 ### Added
+- **Revoke creator approval.** Moderators can revoke an approved creator from the Current creators list on `/moderation`. The creator's layout and directory listing are removed, and the revocation is logged.
 - **Creator approval.** Opting in now files an application. A moderator approves or rejects it under Pending creators at `/moderation`. Only approved creators get the creator layout and appear in the directory and home posting tools.
 - **Report creator profiles.** Signed-in visitors can report a creator profile from its page.
 - **Moderation link for moderators.** A Moderation item appears in the account menu only for moderators. The Worker decides who is a moderator (`/api/moderation/status`).

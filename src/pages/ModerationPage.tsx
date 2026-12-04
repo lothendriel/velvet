@@ -11,6 +11,8 @@ import {
   REPORT_REASON_LABELS,
   decideApplication,
   fetchApplicationQueue,
+  fetchApprovedQueue,
+  type CreatorDecision,
   fetchReportQueue,
   takeModerationAction,
   type ModerationAction,
@@ -69,14 +71,25 @@ export function ModerationPage() {
     retry: false,
   });
 
+  const approvedQuery = useQuery({
+    queryKey: ['velvet-moderation-approved', user?.pubkey ?? ''],
+    queryFn: () => {
+      if (!user) throw new Error('Sign in to moderate.');
+      return fetchApprovedQueue(user.signer);
+    },
+    enabled: Boolean(user),
+    retry: false,
+  });
+
   const decide = useMutation({
-    mutationFn: (input: { pubkey: string; decision: 'approved' | 'rejected' }) => {
+    mutationFn: (input: { pubkey: string; decision: CreatorDecision }) => {
       if (!user) throw new Error('Sign in to moderate.');
       return decideApplication(user.signer, input);
     },
     onSuccess: async (_data, input) => {
-      setMessage(input.decision === 'approved' ? 'Creator approved.' : 'Application rejected.');
+      setMessage(input.decision === 'approved' ? 'Creator approved.' : input.decision === 'revoked' ? 'Approval revoked.' : 'Application rejected.');
       await queryClient.invalidateQueries({ queryKey: ['velvet-moderation-applications'] });
+      await queryClient.invalidateQueries({ queryKey: ['velvet-moderation-approved'] });
       await queryClient.invalidateQueries({ queryKey: ['velvet-approved-creators'] });
     },
     onError: (error) => setMessage(error.message),
@@ -194,6 +207,34 @@ export function ModerationPage() {
                   <Link className="secondary-button" to={`/${nip19.npubEncode(application.pubkey)}`}>View profile</Link>
                   <Button disabled={decide.isPending} onClick={() => decide.mutate({ pubkey: application.pubkey, decision: 'approved' })}>Approve</Button>
                   <Button variant="outline" disabled={decide.isPending} onClick={() => decide.mutate({ pubkey: application.pubkey, decision: 'rejected' })}>Reject</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        <section className="profile-hero guidelines-hero moderation-section">
+          <span className="eyebrow">APPROVED CREATORS</span>
+          <h2>Current creators</h2>
+          <p>Revoking removes the creator layout and directory listing. The creator can apply again later.</p>
+        </section>
+        {!user ? null : approvedQuery.isPending ? (
+          <div className="profile-card-skeleton" />
+        ) : approvedQuery.isError ? (
+          <div className="profile-empty"><strong>Could not load approved creators</strong><span>{approvedQuery.error.message}</span></div>
+        ) : approvedQuery.data.creators.length === 0 ? (
+          <div className="profile-empty"><strong>No approved creators</strong><span>Approved creators will appear here.</span></div>
+        ) : (
+          <ul className="moderation-list">
+            {approvedQuery.data.creators.map((creator) => (
+              <li key={creator.pubkey} className="moderation-item">
+                <div className="moderation-item-head">
+                  <span className="velvet-post-badge">Approved</span>
+                  <span className="eyebrow">Since {new Date(creator.updated_at * 1000).toLocaleString()}</span>
+                </div>
+                <p className="moderation-target">{nip19.npubEncode(creator.pubkey)}</p>
+                <div className="moderation-actions">
+                  <Link className="secondary-button" to={`/${nip19.npubEncode(creator.pubkey)}`}>View profile</Link>
+                  <Button variant="outline" disabled={decide.isPending} onClick={() => { if (window.confirm('Revoke approval for this creator? Their creator layout and directory listing will be removed.')) decide.mutate({ pubkey: creator.pubkey, decision: 'revoked' }); }}>Revoke approval</Button>
                 </div>
               </li>
             ))}
