@@ -1,23 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useSeoMeta } from '@unhead/react';
 import { useQuery } from '@tanstack/react-query';
 import { useNostr } from '@nostrify/react';
 import {
   ArrowDownRight, ArrowRight, Bell, Compass, LockKeyhole, Menu, Radio,
-  Search, ShieldCheck, Sun, Moon, Users, Wallet, X,
+  Search, ShieldCheck, Users, Wallet, X,
 } from 'lucide-react';
 import { LoginArea } from '@/components/auth/LoginArea';
 import { useVelvetFeed, VelvetPostCard } from '@/components/VelvetPosts';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
-import { useTheme } from '@/hooks/useTheme';
 import type { VelvetPost } from '@/lib/velvetPosts';
 import { nip19 } from 'nostr-tools';
 import { Link } from 'react-router-dom';
-
-function VelvetThemeToggle({ theme, setTheme }: { theme: string; setTheme: (theme: 'light' | 'dark') => void }) {
-  const dark = theme === 'dark';
-  return <button className="icon-button theme-toggle" aria-label={`Switch to ${dark ? 'light' : 'dark'} mode`} title={`Switch to ${dark ? 'light' : 'dark'} mode`} onClick={() => setTheme(dark ? 'light' : 'dark')}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button>;
-}
 
 function AgeGate({ onEnter }: { onEnter: () => void }) {
   const [confirmed, setConfirmed] = useState(false);
@@ -49,7 +43,6 @@ const Index = () => {
   const [mobileNav, setMobileNav] = useState(false);
   const { nostr } = useNostr();
   const { user } = useCurrentUser();
-  const { theme, setTheme } = useTheme();
   const feed = useVelvetFeed();
   // Creator status check: a user can post only when their own Velvet creator list is opted in.
   const ownCreatorQuery = useQuery({
@@ -63,11 +56,6 @@ const Index = () => {
     staleTime: 60_000,
   });
   const isCreatorUser = Boolean(user && ownCreatorQuery.data?.kind === 30000 && ownCreatorQuery.data.pubkey === user.pubkey && ownCreatorQuery.data.tags.some(([name, value]) => name === 'd' && value === 'velvet-adult-creators') && ownCreatorQuery.data.tags.some(([name, value]) => name === 'p' && value === user.pubkey));
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-    document.documentElement.classList.toggle('light', theme !== 'dark');
-    document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
-  }, [theme]);
 
   // useVelvetFeed already keeps only validated kind 35421 Velvet posts. Search filters on title and text.
   const posts: VelvetPost[] = (feed.data ?? [])
@@ -87,7 +75,7 @@ const Index = () => {
         <button className="icon-button mobile-menu" aria-label="Open menu" onClick={() => setMobileNav(!mobileNav)}>{mobileNav ? <X size={20} /> : <Menu size={20} />}</button>
         <a href="/" className="brand-lockup"><span className="brand-mark">v.</span><span>velvet<span className="brand-dot">.</span></span></a>
         <div className="top-search"><Search size={17} /><input aria-label="Search Velvet" placeholder="Search creator posts…" value={search} onChange={(event) => setSearch(event.target.value)} /><kbd>⌘ K</kbd></div>
-        <div className="top-actions"><VelvetThemeToggle theme={theme} setTheme={setTheme} /><button className="icon-button" aria-label="Notifications"><Bell size={19} /><i /></button><LoginArea className="login-area" /></div>
+        <div className="top-actions"><button className="icon-button" aria-label="Notifications"><Bell size={19} /><i /></button><LoginArea className="login-area" /></div>
       </header>
 
       <div className="app-layout">

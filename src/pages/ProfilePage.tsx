@@ -1,16 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNostr } from '@nostrify/react';
 import type { NostrEvent } from '@nostrify/nostrify';
 import { useSeoMeta } from '@unhead/react';
-import { ArrowLeft, ArrowRight, BadgeCheck, Camera, Heart, Image, Moon, Radio, ShieldCheck, Sun, Video } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BadgeCheck, Camera, Heart, Image, Radio, ShieldCheck, Video } from 'lucide-react';
 import { nip19 } from 'nostr-tools';
 import { Link } from 'react-router-dom';
 import { useAuthor } from '@/hooks/useAuthor';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useAppContext } from '@/hooks/useAppContext';
 import { useNostrPublish } from '@/hooks/useNostrPublish';
-import { useTheme } from '@/hooks/useTheme';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { VelvetPostsSection } from '@/components/VelvetPosts';
 
@@ -57,10 +56,9 @@ function FavoriteCard({ pubkey, event }: { pubkey: string; event: NostrEvent | u
 }
 
 function ProfileShell({ children }: { children: React.ReactNode }) {
-  const { theme, setTheme } = useTheme();
   return (
     <main className="profile-page velvet-app">
-      <header className="profile-topbar"><Link className="profile-back" to="/"><ArrowLeft size={17} /> Velvet</Link><span className="profile-top-brand">Creator community</span><div className="profile-top-actions"><button className="icon-button theme-toggle" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button><Link className="profile-home" to="/">Home</Link></div></header>
+      <header className="profile-topbar"><Link className="profile-back" to="/"><ArrowLeft size={17} /> Velvet</Link><span className="profile-top-brand">Creator community</span><div className="profile-top-actions"><Link className="profile-home" to="/">Home</Link></div></header>
       <div className="profile-content">{children}</div>
       <footer className="profile-footer"><Link to="/">Velvet</Link><span>Independent by nature · Built on Nostr</span><a href="https://shakespeare.diy" target="_blank" rel="noreferrer">Vibed with Shakespeare</a></footer>
     </main>
@@ -76,18 +74,12 @@ export function ProfilePage({ pubkey }: ProfilePageProps) {
   const authorQuery = useAuthor(pubkey);
   const { user } = useCurrentUser();
   const { config, updateConfig } = useAppContext();
-  const { theme } = useTheme();
   const queryClient = useQueryClient();
   const { mutateAsync: publishEvent, isPending: isPublishing } = useNostrPublish();
   const isOwnProfile = user?.pubkey === pubkey;
   const isSiteOwner = user?.pubkey === '0155373ac79b7ffb0f586c3e68396f9e82d46f7afe7016d46ed9ca46ba3e1bed';
   const profileViewMode = isSiteOwner && isOwnProfile ? config.velvetProfileViewMode : 'automatic';
   const viewerPubkey = user?.pubkey;
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-    document.documentElement.classList.toggle('light', theme !== 'dark');
-    document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
-  }, [theme]);
   const [actionError, setActionError] = useState('');
 
   const roleQuery = useCreatorRole(pubkey);

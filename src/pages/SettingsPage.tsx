@@ -1,13 +1,11 @@
-import { useEffect } from 'react';
 import { useSeoMeta } from '@unhead/react';
-import { ArrowLeft, Globe, Moon, Sun, Wallet } from 'lucide-react';
+import { ArrowLeft, Globe, Wallet } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { BlossomServerEditor } from '@/components/BlossomServerEditor';
 import { VelvetRelayChooser } from '@/components/VelvetRelayChooser';
 import { WalletPanel } from '@/components/WalletModal';
 import { useAppContext } from '@/hooks/useAppContext';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
-import { useTheme } from '@/hooks/useTheme';
 import { useIsCreator } from '@/lib/velvetCreator';
 
 /** Kind 10002: NIP-65 relay list, as published by the user on Nostr. */
@@ -31,28 +29,16 @@ function usePublishedRelays(): PublishedRelay[] {
 
 export function SettingsPage() {
   const { user } = useCurrentUser();
-  const { theme, setTheme } = useTheme();
   const isCreator = useIsCreator(user?.pubkey);
   const publishedRelays = usePublishedRelays();
 
   useSeoMeta({ title: 'Settings — Velvet', description: 'Your Velvet account settings.' });
-
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-    document.documentElement.classList.toggle('light', theme !== 'dark');
-    document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
-  }, [theme]);
 
   return (
     <main className="profile-page velvet-app">
       <header className="profile-topbar">
         <Link className="profile-back" to="/"><ArrowLeft size={17} /> Velvet</Link>
         <span className="profile-top-brand">Settings</span>
-        <div className="profile-top-actions">
-          <button className="icon-button theme-toggle" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
-            {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
-          </button>
-        </div>
       </header>
 
       <div className="profile-content settings-content">

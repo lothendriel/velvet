@@ -1,20 +1,14 @@
 import { type Theme } from "@/contexts/AppContext";
-import { useAppContext } from "@/hooks/useAppContext";
 
 /**
- * Hook to get and set the active theme
- * @returns Theme context with theme and setTheme
+ * Velvet is always dark ("Black Velvet"). The theme is fixed and cannot be changed.
+ * @returns The fixed dark theme and a no-op setter kept for API compatibility.
  */
 export function useTheme(): { theme: Theme; setTheme: (theme: Theme) => void } {
-  const { config, updateConfig } = useAppContext();
-
   return {
-    theme: config.theme,
-    setTheme: (theme: Theme) => {
-      updateConfig((currentConfig) => ({
-        ...currentConfig,
-        theme,
-      }));
-    }
-  }
+    theme: "dark",
+    setTheme: () => {
+      // Intentionally a no-op: Velvet only ships its dark theme.
+    },
+  };
 }

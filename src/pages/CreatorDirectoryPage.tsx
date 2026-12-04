@@ -1,24 +1,16 @@
 import { useNostr } from '@nostrify/react';
 import type { NostrEvent } from '@nostrify/nostrify';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect } from 'react';
-import { ArrowLeft, ArrowRight, BadgeCheck, Moon, ShieldCheck, Sun, Users } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BadgeCheck, ShieldCheck, Users } from 'lucide-react';
 import { nip19 } from 'nostr-tools';
 import { Link } from 'react-router-dom';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
-import { useTheme } from '@/hooks/useTheme';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 
 const CREATOR_LIST = 'velvet-adult-creators';
 export function CreatorDirectoryPage() {
   const { nostr } = useNostr();
   const { user } = useCurrentUser();
-  const { theme, setTheme } = useTheme();
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-    document.documentElement.classList.toggle('light', theme !== 'dark');
-    document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
-  }, [theme]);
   const directoryQuery = useQuery({
     queryKey: ['velvet-public-creators'],
     queryFn: async ({ signal }) => {
@@ -61,7 +53,7 @@ export function CreatorDirectoryPage() {
 
   return (
     <main className="profile-page velvet-app">
-      <header className="profile-topbar"><Link className="profile-back" to="/"><ArrowLeft size={17} /> Velvet</Link><span className="profile-top-brand">Creator directory</span><span className="directory-top-actions"><button className="icon-button theme-toggle" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>{user && <Link className="profile-home" to={`/${nip19.npubEncode(user.pubkey)}`}>My profile</Link>}</span></header>
+      <header className="profile-topbar"><Link className="profile-back" to="/"><ArrowLeft size={17} /> Velvet</Link><span className="profile-top-brand">Creator directory</span><span className="directory-top-actions">{user && <Link className="profile-home" to={`/${nip19.npubEncode(user.pubkey)}`}>My profile</Link>}</span></header>
       <div className="profile-content">
         <header className="directory-page-heading"><span className="eyebrow">A COMMUNITY BY CHOICE</span><h1>Meet the creators.</h1><p>People here chose to identify as adult creators on Nostr. Profiles are self-identified, not verified.</p></header>
         {!user && <div className="directory-optin-card"><div><strong>Creator in the adult industry?</strong><p>Sign in, open your profile, and opt in to appear in the public directory.</p></div><Link className="secondary-button" to="/">Join Velvet <ArrowRight size={14} /></Link></div>}
