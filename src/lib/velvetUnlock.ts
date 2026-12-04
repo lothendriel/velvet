@@ -43,7 +43,7 @@ export function verifyPreimage(invoice: string, preimageHex: string): boolean {
  * The receipt must:
  *  - be signed by the author's recipient pubkey (the `P` tag must be the zap sender).
  *  - reference the post by `a` tag and be addressed to the author (`p` tag).
- *  - carry a zap request (`description`) from the fan, whose amount matches the price.
+ *  - carry a zap request (`description`) from the fan, whose amount equals the price exactly.
  *
  * The author's LNURL service is the signer of the receipt. Callers must check that
  * the receipt's signer equals the author's advertised `nostrPubkey`.
@@ -74,8 +74,9 @@ export function zapReceiptPaysPost(receipt: NostrEvent, options: {
   if (request.kind !== 9734 || request.pubkey !== options.fanPubkey) return false;
   if (!request.tags.some(([n, v]) => n === 'a' && v === address)) return false;
 
+  // The zap must pay exactly the price the creator set. Overpayments and underpayments don't unlock.
   const amountMsat = Number(request.tags.find(([n]) => n === 'amount')?.[1]);
-  return Number.isFinite(amountMsat) && amountMsat >= options.priceSats * 1000;
+  return Number.isFinite(amountMsat) && amountMsat === options.priceSats * 1000;
 }
 
 /** Build the tags for a grant event addressed to one fan. */

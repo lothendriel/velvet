@@ -26,7 +26,7 @@ Dates are when the change landed in git.
 
 ### Added
 - **Locked creator posts.** Creators can publish free or locked posts (kind 35421). Locked posts are encrypted with a per-post key, and the key is released to fans who pay.
-- **Paid unlock with zaps.** A fan unlocks a locked post by zapping the author at least the post's price. The zap receipt must reference the post. The creator's client then issues a per-fan access grant (kind 7963).
+- **Paid unlock with zaps.** A fan unlocks a locked post by zapping the author exactly the post's price. Overpayments and underpayments do not unlock. The zap receipt must reference the post. The creator's client then issues a per-fan access grant (kind 7963).
 - **Creator composer** with media uploads, locked-post pricing, and an emoji picker.
 - **Creator key vault** (kind 34827). The author's client stores each locked post's key, encrypted to the author only, so it can be recovered and used for grants.
 - **Creator directory** (`/creators`). Opt-in and self-identified. Creators list themselves on a kind 30000 list.

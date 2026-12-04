@@ -47,7 +47,7 @@ A fan unlocks a locked post by zapping the author exactly the post's price. Velv
 
 - is signed by the author's Lightning service pubkey (the `nostrPubkey` in the author's LNURL-pay response),
 - has `p` = the author and `a` = the post address,
-- has a `description` containing a zap request (kind 9734) from the fan, whose `a` tag matches the post and whose `amount` is at least the price.
+- has a `description` containing a zap request (kind 9734) from the fan, whose `a` tag matches the post and whose `amount` equals the price exactly (in millisats, `price * 1000`). Overpayments and underpayments do not unlock the post.
 
 Velvet only grants access to a fan after a receipt like this exists. A post's content key is never published in the clear, and a non-paying viewer can't decrypt a locked post.
 
