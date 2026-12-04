@@ -79,12 +79,13 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
       }
       // The receipt is published to the relays in the zap request. Include Velvet's defaults as well as
       // the fan's, so the Lightning service has a relay it can reach.
+      // Keep the list short: the zap request travels in a URL, so every relay adds length.
       const relays = Array.from(new Set([
         ...applyVelvetOverrides(config.relayMetadata.relays, config.velvetRelayOverrides ?? {})
           .filter((relay) => relay.write)
           .map((relay) => relay.url),
         ...RECEIPT_RELAYS,
-      ]));
+      ])).slice(0, 4);
       // Read the creator's Lightning address at send time. The cached author query can be empty
       // when relays were slow on the first load, so fetch the profile again with a longer wait.
       const lightning = await fetchLightningAddress(nostr, pubkey);

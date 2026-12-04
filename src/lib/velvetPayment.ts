@@ -18,6 +18,9 @@ import { VELVET_PURPOSE_TAG } from '@/lib/velvetMessages';
  */
 export const RECEIPT_RELAYS = ['wss://relay.ditto.pub/', 'wss://relay.dreamith.to/', 'wss://relay.primal.net/', 'wss://nos.lol/'];
 
+/** Longest callback URL we send. Longer URLs are often rejected by servers before they reach the app. */
+const MAX_CALLBACK_URL_LENGTH = 2000;
+
 export interface ProfilePaymentRequest {
   /** The creator receiving the payment. */
   recipientPubkey: string;
@@ -68,7 +71,19 @@ export async function prepareProfileInvoice(signer: NostrSigner, req: ProfilePay
   url.searchParams.set('amount', String(amountMsat));
   url.searchParams.set('nostr', JSON.stringify(zapRequest));
 
-  const res = await fetch(url.toString());
+  // The zap request travels in the URL. Very long URLs are rejected by some servers and proxies,
+  // which the browser reports only as "Failed to fetch". Fail with a clear message instead.
+  const href = url.toString();
+  if (href.length > MAX_CALLBACK_URL_LENGTH) {
+    throw new Error('The payment request is too long for this creator’s Lightning service. Try fewer relays in your Velvet relay settings.');
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(href);
+  } catch {
+    throw new Error("Could not reach this creator's Lightning service. Check your connection and try again.");
+  }
   const body = (await res.json()) as { pr?: unknown; reason?: unknown };
   if (!res.ok) throw new Error(`Lightning service error: ${typeof body.reason === 'string' ? body.reason : res.status}`);
   if (typeof body.pr !== 'string') throw new Error('Lightning service did not return an invoice.');
