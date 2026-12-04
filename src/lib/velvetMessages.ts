@@ -1,32 +1,43 @@
 /**
- * Pay-to-message and tips for Velvet creators.
+ * Pay-to-message for Velvet creators.
  *
- * - Message price: the creator's public price for opening a message, stored as a
- *   kind 30078 app-data event (`d = velvet-message-price`).
- * - Message fee: a NIP-57 zap to the creator whose zap request carries the tag
- *   `["velvet-purpose", "message"]`. Only receipts with that tag open a thread, so
- *   a plain tip can never open a message.
- * - Messages: NIP-17 private direct messages (kind 14 rumor, kind 13 seal, kind
- *   1059 gift wrap). Each paid message names the receipt it was paid with.
+ * Pricing: a fan pays the creator's price for one block. A block covers
+ * MESSAGE_BLOCK_SIZE messages from the fan, and it starts when the payment
+ * receipt is created. It expires MESSAGE_WINDOW_DAYS later. Creator replies do
+ * not count toward a block.
+ *
+ * - Message price: kind 30078 app-data event (`d = velvet-message-price`), price per block.
+ * - Block payment: a NIP-57 zap to the creator whose zap request carries
+ *   `["velvet-purpose", "message"]`. A plain tip never opens a block.
+ * - Messages: NIP-17 private messages (kind 14 rumor, kind 13 seal, kind 1059 gift wrap).
+ *
+ * The creator's client decides which fan messages it shows, using allocateMessages.
+ * The fan's client uses the same function to know how many messages remain.
  */
 import { NSecSigner, type NostrEvent, type NostrSigner } from '@nostrify/nostrify';
 import { getEventHash, generateSecretKey } from 'nostr-tools';
 
-/** App-data kind for the creator's message price. Documented in NIP.md. */
+/** App-data kind for the creator's block price. Documented in NIP.md. */
 export const VELVET_MESSAGE_PRICE_KIND = 30078;
 export const VELVET_MESSAGE_PRICE_D = 'velvet-message-price';
-/** Tag on a zap request that marks it as a message fee, not a tip or unlock. */
+/** Tag on a zap request that marks it as a message block payment, not a tip or unlock. */
 export const VELVET_PURPOSE_TAG = 'velvet-purpose';
 export const VELVET_PURPOSE_MESSAGE = 'message';
-/** Tag on a message rumor that names the zap receipt that paid for it. */
+/** Informational tag on a message naming the block receipt. Not trusted; the allocation decides. */
 export const VELVET_RECEIPT_TAG = 'velvet-receipt';
 
-/** Largest price a creator may set for a message, in sats. */
+/** Fan messages one paid block covers. Creator replies do not count. */
+export const MESSAGE_BLOCK_SIZE = 10;
+/** How long a paid block lasts after its payment. */
+export const MESSAGE_WINDOW_DAYS = 30;
+export const MESSAGE_WINDOW_SECONDS = MESSAGE_WINDOW_DAYS * 24 * 60 * 60;
+
+/** Largest price a creator may set for a block, in sats. */
 export const MAX_MESSAGE_PRICE_SATS = 100_000;
 /** Largest single tip, in sats. */
 export const MAX_TIP_SATS = 1_000_000;
 
-/** Read a creator's message price from their own event. Returns undefined when messages are free or unset. */
+/** Read a creator's block price from their own event. Returns undefined when messages are free or unset. */
 export function parseMessagePrice(event: NostrEvent | undefined, creator: string): number | undefined {
   if (!event || event.kind !== VELVET_MESSAGE_PRICE_KIND || event.pubkey !== creator) return undefined;
   if (!event.tags.some(([n, v]) => n === 'd' && v === VELVET_MESSAGE_PRICE_D)) return undefined;
@@ -34,38 +45,122 @@ export function parseMessagePrice(event: NostrEvent | undefined, creator: string
   return Number.isInteger(price) && price > 0 && price <= MAX_MESSAGE_PRICE_SATS ? price : undefined;
 }
 
-/** Tags for the price event a creator publishes. */
+/** Tags for the price event a creator publishes. The price is per block. */
 export function buildMessagePriceTags(priceSats: number): string[][] {
   return [
     ['d', VELVET_MESSAGE_PRICE_D],
     ['price', String(priceSats), 'sat'],
-    ['alt', 'Velvet message price for a creator.'],
+    ['alt', `Velvet message price: ${priceSats} sats for a block of ${MESSAGE_BLOCK_SIZE} messages.`],
   ];
 }
 
 /**
- * Whether a zap receipt is a paid message fee from this fan to this creator.
- * The receipt must be signed by the creator's Lightning service, and the zap
- * request must carry the message purpose tag and the exact price.
+ * If a zap receipt pays a creator's block fee at the exact price, return the fan who paid.
+ * The receipt must be signed by the creator's Lightning service, and the zap request
+ * must carry the message purpose tag.
  */
-export function receiptPaysMessageFee(
+export function messageFeeFan(
   receipt: NostrEvent,
-  options: { creatorPubkey: string; fanPubkey: string; priceSats: number; nostrServicePubkey: string },
-): boolean {
-  if (receipt.kind !== 9735 || receipt.pubkey !== options.nostrServicePubkey) return false;
-  if (receipt.tags.find(([n]) => n === 'p')?.[1] !== options.creatorPubkey) return false;
+  options: { creatorPubkey: string; priceSats: number; nostrServicePubkey: string },
+): string | undefined {
+  if (receipt.kind !== 9735 || receipt.pubkey !== options.nostrServicePubkey) return undefined;
+  if (receipt.tags.find(([n]) => n === 'p')?.[1] !== options.creatorPubkey) return undefined;
   const description = receipt.tags.find(([n]) => n === 'description')?.[1];
-  if (!description) return false;
+  if (!description) return undefined;
   let request: NostrEvent;
   try {
     request = JSON.parse(description) as NostrEvent;
   } catch {
-    return false;
+    return undefined;
   }
-  if (request.kind !== 9734 || request.pubkey !== options.fanPubkey) return false;
-  if (!request.tags.some(([n, v]) => n === VELVET_PURPOSE_TAG && v === VELVET_PURPOSE_MESSAGE)) return false;
-  if (!request.tags.some(([n, v]) => n === 'p' && v === options.creatorPubkey)) return false;
-  return Number(request.tags.find(([n]) => n === 'amount')?.[1]) === options.priceSats * 1000;
+  if (request.kind !== 9734) return undefined;
+  if (!request.tags.some(([n, v]) => n === VELVET_PURPOSE_TAG && v === VELVET_PURPOSE_MESSAGE)) return undefined;
+  if (!request.tags.some(([n, v]) => n === 'p' && v === options.creatorPubkey)) return undefined;
+  if (Number(request.tags.find(([n]) => n === 'amount')?.[1]) !== options.priceSats * 1000) return undefined;
+  return request.pubkey;
+}
+
+/** Whether a zap receipt is a paid block from this fan to this creator. */
+export function receiptPaysMessageFee(
+  receipt: NostrEvent,
+  options: { creatorPubkey: string; fanPubkey: string; priceSats: number; nostrServicePubkey: string },
+): boolean {
+  return messageFeeFan(receipt, options) === options.fanPubkey;
+}
+
+/** A paid block: the receipt's id and the time it started. */
+export interface PaidBlock {
+  id: string;
+  startedAt: number;
+}
+
+/** A fan message, reduced to what the allocation needs. */
+export interface MessageStamp {
+  id: string;
+  createdAt: number;
+}
+
+export interface Allocation {
+  /** Message ids that a paid block covers. */
+  allowed: Set<string>;
+  /** Message ids that no paid block covers: over the limit, outside the window, or before any block. */
+  hidden: Set<string>;
+  /** The block that is open right now, with how many messages it has left. */
+  active?: { id: string; startedAt: number; remaining: number; expiresAt: number };
+}
+
+/**
+ * Decide which fan messages a paid block covers.
+ *
+ * Messages are taken in time order. Each one counts against the newest block that
+ * started at or before it. A block covers messages until it has used MESSAGE_BLOCK_SIZE
+ * of them, and only inside its window. A newer block replaces an older one, so unused
+ * messages in the old block are lost. Both the creator's client and the fan's client
+ * run this same function.
+ */
+export function allocateMessages(messages: MessageStamp[], blocks: PaidBlock[], now: number): Allocation {
+  /** Allow a little clock skew. Anything further ahead is treated as forged and never counts. */
+  const MAX_FUTURE_SKEW_SECONDS = 300;
+  const sorted = [...blocks].sort((a, b) => a.startedAt - b.startedAt);
+  const blockAt = (time: number): PaidBlock | undefined => {
+    let found: PaidBlock | undefined;
+    for (const block of sorted) {
+      if (block.startedAt <= time) found = block;
+      else break;
+    }
+    return found;
+  };
+  const inWindow = (block: PaidBlock, time: number) => time < block.startedAt + MESSAGE_WINDOW_SECONDS;
+
+  const used = new Map<string, number>();
+  const allowed = new Set<string>();
+  const hidden = new Set<string>();
+  for (const message of [...messages].sort((a, b) => a.createdAt - b.createdAt)) {
+    if (message.createdAt > now + MAX_FUTURE_SKEW_SECONDS) {
+      hidden.add(message.id);
+      continue;
+    }
+    const block = blockAt(message.createdAt);
+    const count = block ? used.get(block.id) ?? 0 : 0;
+    if (!block || !inWindow(block, message.createdAt) || count >= MESSAGE_BLOCK_SIZE) {
+      hidden.add(message.id);
+      continue;
+    }
+    used.set(block.id, count + 1);
+    allowed.add(message.id);
+  }
+
+  const current = blockAt(now);
+  let active: Allocation['active'];
+  if (current && inWindow(current, now)) {
+    active = {
+      id: current.id,
+      startedAt: current.startedAt,
+      remaining: Math.max(0, MESSAGE_BLOCK_SIZE - (used.get(current.id) ?? 0)),
+      expiresAt: current.startedAt + MESSAGE_WINDOW_SECONDS,
+    };
+  }
+  return { allowed, hidden, active };
 }
 
 /** A kind 14 chat message (NIP-17 rumor). Unsigned, so its id is computed locally. */
@@ -78,14 +173,20 @@ export interface ChatRumor {
   tags: string[][];
 }
 
-/** Build a message from the signed-in user to a creator, naming the receipt that paid for it. */
-export function buildRumor(options: { senderPubkey: string; recipientPubkey: string; content: string; receiptId?: string }): ChatRumor {
+/** Build a message. The send time is set by the sender and is not trusted by the other side. */
+export function buildRumor(options: {
+  senderPubkey: string;
+  recipientPubkey: string;
+  content: string;
+  receiptId?: string;
+  createdAt?: number;
+}): ChatRumor {
   const tags: string[][] = [['p', options.recipientPubkey]];
   if (options.receiptId) tags.push([VELVET_RECEIPT_TAG, options.receiptId]);
   const base = {
     kind: 14 as const,
     pubkey: options.senderPubkey,
-    created_at: Math.floor(Date.now() / 1000),
+    created_at: options.createdAt ?? Math.floor(Date.now() / 1000),
     content: options.content,
     tags,
   };

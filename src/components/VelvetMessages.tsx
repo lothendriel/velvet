@@ -14,9 +14,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { applyVelvetOverrides } from '@/lib/velvetRelays';
 import { prepareProfileInvoice, payWithWebLN } from '@/lib/velvetPayment';
-import { useMessagePrice, useSendMessage, useSetMessagePrice } from '@/hooks/useVelvetMessages';
+import { useFanBlock, useMessagePrice, useSendMessage, useSetMessagePrice } from '@/hooks/useVelvetMessages';
 import { authorServicePubkey } from '@/components/VelvetUnlock';
-import { MAX_MESSAGE_PRICE_SATS, VELVET_PURPOSE_MESSAGE, receiptPaysMessageFee } from '@/lib/velvetMessages';
+import { MAX_MESSAGE_PRICE_SATS, MESSAGE_BLOCK_SIZE, MESSAGE_WINDOW_DAYS, VELVET_PURPOSE_MESSAGE, messageFeeFan } from '@/lib/velvetMessages';
 
 /** How long to wait for the fee receipt after an invoice is shown. */
 const RECEIPT_WAIT_MS = 3 * 60 * 1000;
@@ -54,6 +54,9 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const priceSats = price.data;
   const isPaid = priceSats !== undefined;
   const canSend = text.trim().length > 0 && !busy;
+  const fanBlock = useFanBlock(pubkey, user.pubkey, priceSats);
+  const remaining = fanBlock.data?.active?.remaining;
+  const activeBlockId = fanBlock.data?.active?.id;
 
   /** Wait for a fee receipt from this fan to this creator. Returns its id, or undefined on timeout. */
   const waitForReceipt = async (zapRequestId: string): Promise<string | undefined> => {
@@ -75,9 +78,9 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
     const body = text.trim();
     setBusy(true);
     try {
-      // Free-message creators need no payment.
-      if (!isPaid) {
-        await send(pubkey, body, '');
+      // Free-message creators need no payment. A paid block with messages left needs none either.
+      if (!isPaid || (remaining !== undefined && remaining > 0)) {
+        await send(pubkey, body, activeBlockId);
         finish();
         return;
       }
@@ -136,7 +139,7 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
       <div className="flex items-center gap-2 text-sm">
         <Mail size={15} />
         {isPaid
-          ? <span>Messages to this creator cost <strong>{priceSats.toLocaleString()} sats</strong> each.</span>
+          ? <span>Messages to this creator cost <strong>{priceSats.toLocaleString()} sats</strong> for a block of {MESSAGE_BLOCK_SIZE} messages, valid for 30 days.</span>
           : <span>Send this creator a private message.</span>}
       </div>
       <Label htmlFor="velvet-message-text">Your message</Label>
@@ -151,7 +154,9 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
       <div className="flex items-center justify-between gap-2">
         <Button onClick={() => void submit()} disabled={!canSend}>
           {busy ? <Loader2 className="spin" size={14} /> : <Send size={14} />}
-          {isPaid ? `Pay ${priceSats.toLocaleString()} sats and send` : 'Send message'}
+          {!isPaid || (remaining ?? 0) > 0
+            ? 'Send message'
+            : `Pay ${priceSats.toLocaleString()} sats for ${MESSAGE_BLOCK_SIZE} messages and send`}
         </Button>
         {sent && <span className="text-sm text-muted-foreground">Message sent.</span>}
       </div>
@@ -225,12 +230,12 @@ export function MessagePriceEditor({ pubkey }: { pubkey: string }) {
 
   return (
     <div className="grid gap-2">
-      <Label htmlFor="velvet-message-price">Message price in sats</Label>
+      <Label htmlFor="velvet-message-price">Price per block of {MESSAGE_BLOCK_SIZE} messages, in sats</Label>
       <div className="flex gap-2">
         <Input id="velvet-message-price" type="number" inputMode="numeric" min={1} max={MAX_MESSAGE_PRICE_SATS} value={current} onChange={(event) => setValue(event.target.value)} aria-invalid={!valid} />
         <Button onClick={() => void save()} disabled={!valid || busy}>Save</Button>
       </div>
-      <small className="text-muted-foreground">Fans pay this for each message they send you.</small>
+      <small className="text-muted-foreground">Fans pay this for a block of {MESSAGE_BLOCK_SIZE} messages. The block lasts {MESSAGE_WINDOW_DAYS} days from payment. Your replies are free.</small>
     </div>
   );
 }

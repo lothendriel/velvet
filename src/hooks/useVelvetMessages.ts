@@ -7,14 +7,16 @@ import {
   VELVET_MESSAGE_PRICE_D,
   VELVET_MESSAGE_PRICE_KIND,
   VELVET_RECEIPT_TAG,
+  allocateMessages,
   buildMessagePriceTags,
   buildRumor,
   giftWrapMessage,
+  messageFeeFan,
   otherParty,
   parseMessagePrice,
-  receiptPaysMessageFee,
   unwrapMessage,
   type ChatRumor,
+  type PaidBlock,
 } from '@/lib/velvetMessages';
 
 /** A creator's message price, in sats. undefined means messages are free or unset. */
@@ -45,42 +47,88 @@ export function useSetMessagePrice(creatorPubkey: string) {
 }
 
 /**
- * Decide which messages the signed-in user may see in a conversation.
+ * Decide which messages the signed-in user may see.
  *
- * A fan message counts only when it names a receipt that really paid this creator's
- * message fee. A creator's reply counts only when the creator is the signed-in user,
- * or when the thread is with a fan who paid. The fan's own messages count as the sender's history.
+ * Only the creator applies the block rule. A fan's view has no price, so it keeps every message.
+ * For a creator with a price, each fan's messages are allowed only if covered by that fan's paid
+ * blocks (allocateMessages). The creator's own replies are always kept and never count.
  */
 async function verifyMessages(
   nostr: ReturnType<typeof useNostr>['nostr'],
   me: string,
   rumors: ChatRumor[],
   signal: AbortSignal,
+  now: number,
 ): Promise<ChatRumor[]> {
-  // Messages the signed-in user sent are always kept: they are the sender's own history.
-  const others = rumors.filter((rumor) => rumor.pubkey !== me);
-  if (others.length === 0) return rumors;
-
-  // Only a creator charges a fee. A fan's view has no price, so every incoming message is kept.
   const events = await nostr.query([{ kinds: [VELVET_MESSAGE_PRICE_KIND], authors: [me], '#d': [VELVET_MESSAGE_PRICE_D], limit: 1 }], { signal });
   const priceSats = parseMessagePrice(events[0], me);
   if (!priceSats) return rumors;
 
-  // A creator who charges: each incoming message from a fan must name a receipt that paid this fee.
-  const receipts = await nostr.query([{ kinds: [9735], '#p': [me], limit: 500 }], { signal });
-  const receiptsById = new Map(receipts.map((receipt) => [receipt.id, receipt]));
   const service = await authorServicePubkey(nostr, me, signal);
   if (!service) return rumors.filter((rumor) => rumor.pubkey === me);
 
-  const keep = new Set<string>();
-  for (const rumor of others) {
-    const receiptId = rumor.tags.find(([n]) => n === VELVET_RECEIPT_TAG)?.[1];
-    const receipt = receiptId ? receiptsById.get(receiptId) : undefined;
-    if (receipt && receiptPaysMessageFee(receipt, { creatorPubkey: me, fanPubkey: rumor.pubkey, priceSats, nostrServicePubkey: service })) {
-      keep.add(rumor.id);
-    }
+  // Every block receipt sent to this creator, from any fan.
+  const receipts = await nostr.query([{ kinds: [9735], '#p': [me], limit: 500 }], { signal });
+  const blocksByFan = new Map<string, PaidBlock[]>();
+  for (const receipt of receipts) {
+    const fan = messageFeeFan(receipt, { creatorPubkey: me, priceSats, nostrServicePubkey: service });
+    if (!fan) continue;
+    blocksByFan.set(fan, [...(blocksByFan.get(fan) ?? []), { id: receipt.id, startedAt: receipt.created_at }]);
   }
-  return rumors.filter((rumor) => rumor.pubkey === me || keep.has(rumor.id));
+
+  // Group the fan messages per fan, then keep only the ones each fan's blocks cover.
+  const allowed = new Set<string>();
+  const fanMessages = new Map<string, ChatRumor[]>();
+  for (const rumor of rumors) {
+    if (rumor.pubkey === me) continue;
+    fanMessages.set(rumor.pubkey, [...(fanMessages.get(rumor.pubkey) ?? []), rumor]);
+  }
+  for (const [fan, messages] of fanMessages) {
+    const result = allocateMessages(
+      messages.map((rumor) => ({ id: rumor.id, createdAt: rumor.created_at })),
+      blocksByFan.get(fan) ?? [],
+      now,
+    );
+    for (const id of result.allowed) allowed.add(id);
+  }
+
+  return rumors.filter((rumor) => rumor.pubkey === me || allowed.has(rumor.id));
+}
+
+/**
+ * The fan's own view of their paid block with a creator: how many messages remain in the active block.
+ * Uses the same allocation rule as the creator's inbox, applied to the fan's sent messages.
+ */
+export function useFanBlock(creatorPubkey: string, fanPubkey: string, priceSats: number | undefined) {
+  const { nostr } = useNostr();
+  const { user } = useCurrentUser();
+  return useQuery({
+    queryKey: ['velvet-fan-block', creatorPubkey, fanPubkey, priceSats ?? 0],
+    queryFn: async ({ signal }) => {
+      if (!priceSats || !user?.signer.nip44) return undefined;
+      const service = await authorServicePubkey(nostr, creatorPubkey, signal);
+      if (!service) return undefined;
+      const receipts = await nostr.query([{ kinds: [9735], '#p': [creatorPubkey], limit: 500 }], { signal });
+      const blocks: PaidBlock[] = receipts
+        .filter((receipt) => messageFeeFan(receipt, { creatorPubkey, priceSats, nostrServicePubkey: service }) === fanPubkey)
+        .map((receipt) => ({ id: receipt.id, startedAt: receipt.created_at }));
+
+      // The fan's own sent messages: wrapped to themselves, so they are in their inbox.
+      const wraps = await nostr.query([{ kinds: [1059], '#p': [fanPubkey], limit: 500 }], { signal });
+      const sent: ChatRumor[] = [];
+      for (const wrap of wraps) {
+        const rumor = await unwrapMessage(user.signer, wrap);
+        if (rumor && rumor.pubkey === fanPubkey && otherParty(rumor, fanPubkey) === creatorPubkey) sent.push(rumor);
+      }
+      return allocateMessages(
+        sent.map((rumor) => ({ id: rumor.id, createdAt: rumor.created_at })),
+        blocks,
+        Math.floor(Date.now() / 1000),
+      );
+    },
+    enabled: Boolean(creatorPubkey && fanPubkey && priceSats && user?.signer.nip44),
+    staleTime: 10_000,
+  });
 }
 
 /** One conversation: the other party and its messages, oldest first. */
@@ -108,7 +156,7 @@ export function useVelvetInbox() {
         const rumor = await unwrapMessage(user.signer, wrap);
         if (rumor) rumors.push(rumor);
       }
-      const verified = await verifyMessages(nostr, user.pubkey, rumors, signal);
+      const verified = await verifyMessages(nostr, user.pubkey, rumors, signal, Math.floor(Date.now() / 1000));
 
       const byPeer = new Map<string, ChatRumor[]>();
       for (const rumor of verified) {
