@@ -1,34 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Copy, Check, Mail, Send, Loader2 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useToast } from '@/hooks/useToast';
 import { useWallet } from '@/hooks/useWallet';
 import { useNostr } from '@nostrify/react';
-import { useAppContext } from '@/hooks/useAppContext';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { applyVelvetOverrides } from '@/lib/velvetRelays';
-import { prepareProfileInvoice, payWithWebLN, invoiceSettled, RECEIPT_RELAYS } from '@/lib/velvetPayment';
+import { fetchCreatorLightning, payWithWebLN, prepareMessageInvoice } from '@/lib/velvetPayment';
 import { useFanBlock, useMessagePrice, useSendMessage, useSetMessagePrice } from '@/hooks/useVelvetMessages';
-import { MAX_MESSAGE_PRICE_SATS, MESSAGE_BLOCK_SIZE, MESSAGE_WINDOW_DAYS, VELVET_PURPOSE_MESSAGE } from '@/lib/velvetMessages';
-
-/** How long to wait for the fee receipt after an invoice is shown. */
-const RECEIPT_WAIT_MS = 3 * 60 * 1000;
-const RECEIPT_POLL_MS = 3000;
+import { MAX_MESSAGE_PRICE_SATS, MESSAGE_BLOCK_SIZE, MESSAGE_WINDOW_DAYS, isValidProof } from '@/lib/velvetMessages';
 
 /**
- * Message box on a creator profile. The text box is always visible. Sending a message
- * from a creator with a price first asks the fan to pay the fee. The message goes out
- * after the receipt for that fee arrives, and it names the receipt.
+ * Message box on a creator profile. The text box is always visible. A message in a new block needs a
+ * payment first: a plain Lightning invoice is paid from the wallet, which returns the preimage (the
+ * proof). If no wallet returns one, the fan pastes the preimage from their wallet's payment details.
  */
 export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const { user } = useCurrentUser();
   const price = useMessagePrice(pubkey);
   const { nostr } = useNostr();
-  const { config } = useAppContext();
   const { webln, activeNWC } = useWallet();
   const send = useSendMessage();
   const { toast } = useToast();
@@ -39,13 +32,10 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const [invoice, setInvoice] = useState<string | null>(null);
   const [qrUrl, setQrUrl] = useState('');
   const [copied, setCopied] = useState(false);
-  const [waitingForPayment, setWaitingForPayment] = useState(false);
-  // A payment whose receipt has not been found yet. Kept so the fan can check again without paying twice.
-  const [pending, setPending] = useState<{ invoice: string; paymentHash: string; verifyUrl?: string; zapRequestId: string; body: string; amount: number } | undefined>();
-  const [waitingExpired, setWaitingExpired] = useState(false);
-  const cancelRef = useRef(false);
-
-  useEffect(() => () => { cancelRef.current = true; }, []);
+  // A payment waiting for its preimage. Kept so the fan can paste it in without paying twice.
+  const [pending, setPending] = useState<{ invoice: string; paymentHash: string; body: string; amount: number } | undefined>();
+  const [preimageText, setPreimageText] = useState('');
+  const [preimageError, setPreimageError] = useState('');
 
   if (!user || user.pubkey === pubkey) return null;
 
@@ -55,22 +45,6 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const canSend = text.trim().length > 0 && !busy && !pending;
   const fanBlock = useFanBlock(pubkey, user.pubkey, priceSats);
   const remaining = fanBlock.data?.active?.remaining;
-
-  /**
-   * Wait until this payment is settled. Asks the Lightning service directly (LUD-21 verify) when it
-   * offers a verify URL, which does not depend on relays. Falls back to the receipt search otherwise.
-   * Returns an identifier for the payment, or undefined when the wait ends.
-   */
-  const waitForPayment = async (payment: { paymentHash: string; verifyUrl: string }): Promise<string | undefined> => {
-    const deadline = Date.now() + RECEIPT_WAIT_MS;
-    while (Date.now() < deadline && !cancelRef.current) {
-      // Trust the service's answer about this invoice. A failed check is retried, not treated as unpaid.
-      const settled = await invoiceSettled(payment.verifyUrl).catch(() => false);
-      if (settled) return payment.paymentHash;
-      await new Promise((resolve) => setTimeout(resolve, RECEIPT_POLL_MS));
-    }
-    return undefined;
-  };
 
   const submit = async () => {
     if (!canSend) return;
@@ -84,77 +58,47 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
         finish();
         return;
       }
-      // The receipt is published to the relays in the zap request. Include Velvet's defaults as well as
-      // the fan's, so the Lightning service has a relay it can reach.
-      // Keep the list short: the zap request travels in a URL, so every relay adds length.
-      const relays = Array.from(new Set([
-        ...applyVelvetOverrides(config.relayMetadata.relays, config.velvetRelayOverrides ?? {})
-          .filter((relay) => relay.write)
-          .map((relay) => relay.url),
-        ...RECEIPT_RELAYS,
-      ])).slice(0, 4);
-      // Read the creator's Lightning address at send time. The cached author query can be empty
-      // when relays were slow on the first load, so fetch the profile again with a longer wait.
-      const lightning = await fetchLightningAddress(nostr, pubkey);
-      const prepared = await prepareProfileInvoice(user.signer, {
-        recipientPubkey: pubkey,
-        lud16: lightning.lud16,
-        lud06: lightning.lud06,
-        amountSats: priceSats,
-        comment: 'Velvet message',
-        purpose: VELVET_PURPOSE_MESSAGE,
-        relays,
-      });
+      // A plain invoice from the creator's Lightning service. Read the address at send time, since the
+      // cached profile query can be empty after a slow first load.
+      const lightning = await fetchCreatorLightning(nostr, pubkey);
+      const invoice = await prepareMessageInvoice({ lud16: lightning.lud16, lud06: lightning.lud06, amountSats: priceSats });
 
-      // A block is counted only when its invoice can be verified (see blockFromProof). Refuse before the
-      // fan pays, so they are never charged for a block the creator's inbox cannot count.
-      if (!prepared.verifyUrl) {
-        throw new Error("This creator's Lightning service does not offer payment verification, so messages cannot be sent for it right now. Nothing was charged.");
-      }
-
-      // Pay straight from a connected wallet when one is available. Otherwise show the invoice.
-      const paidByWallet = (activeNWC || webln) ? await payWithWebLN(webln, prepared.invoice).catch(() => false) : false;
-      if (!paidByWallet) {
-        setInvoice(prepared.invoice);
-        setQrUrl(await QRCode.toDataURL(prepared.invoice.toUpperCase(), { width: 240, margin: 1 }));
-      }
-      setWaitingForPayment(true);
-      // Keep this payment so a paid invoice can be checked again without creating a new one.
-      const payment = { paymentHash: prepared.paymentHash, verifyUrl: prepared.verifyUrl };
-      setPending({ ...payment, invoice: prepared.invoice, zapRequestId: prepared.zapRequest.id, body, amount: priceSats });
-
-      const paidRef = await waitForPayment({ paymentHash: payment.paymentHash, verifyUrl: payment.verifyUrl });
-      if (!paidRef) {
-        // The message is not lost. The fan can check again with the same payment, and should not pay again.
-        setWaitingExpired(true);
+      // Pay from a connected wallet when one is available. The wallet returns the preimage, which is the proof.
+      const result = (activeNWC || webln) ? await payWithWebLN(webln, invoice.invoice).catch(() => undefined) : undefined;
+      if (result?.preimage && isValidProof(invoice.paymentHash, result.preimage)) {
+        await send(pubkey, body, { invoice: invoice.invoice, paymentHash: invoice.paymentHash, preimage: result.preimage });
+        finish();
         return;
       }
-      await send(pubkey, body, { invoice: prepared.invoice, paymentHash: prepared.paymentHash, verifyUrl: prepared.verifyUrl });
-      setPending(undefined);
-      finish();
+
+      // No wallet, or the wallet did not return a preimage: show the invoice and ask for the preimage.
+      setInvoice(invoice.invoice);
+      setQrUrl(await QRCode.toDataURL(invoice.invoice.toUpperCase(), { width: 240, margin: 1 }));
+      setPending({ invoice: invoice.invoice, paymentHash: invoice.paymentHash, body, amount: priceSats });
     } catch (error) {
       toast({ title: 'Message not sent', description: error instanceof Error ? error.message : 'Unknown error', variant: 'destructive' });
     } finally {
       setBusy(false);
-      setWaitingForPayment(false);
     }
   };
 
-  /** Look again for the receipt of a payment already made. Sends the saved message if it is found. */
-  const checkPendingPayment = async () => {
+  /**
+   * Send the saved message once the fan pastes the preimage from their wallet. The preimage must hash
+   * to the invoice's payment hash. Without a matching preimage nothing is sent, and nothing is claimed.
+   */
+  const confirmPreimage = async () => {
     if (!pending) return;
+    const preimage = preimageText.trim().toLowerCase();
+    if (!isValidProof(pending.paymentHash, preimage)) {
+      setPreimageError("That is not the payment's proof. Copy the 'preimage' or 'payment proof' from your wallet's details for this payment.");
+      return;
+    }
     setBusy(true);
     try {
-      // Check the same payment again. The service's answer counts, not the relays.
-      const settled = pending.verifyUrl ? await invoiceSettled(pending.verifyUrl).catch(() => false) : false;
-      if (!settled) {
-        toast({ title: 'Payment not found yet', description: 'Your payment is not visible to Velvet yet. Wait a minute and check again. Do not pay a second time.' });
-        return;
-      }
-      await send(pubkey, pending.body, { invoice: pending.invoice, paymentHash: pending.paymentHash, verifyUrl: pending.verifyUrl });
+      await send(pubkey, pending.body, { invoice: pending.invoice, paymentHash: pending.paymentHash, preimage });
       setPending(undefined);
-      setWaitingExpired(false);
-      setWaitingForPayment(false);
+      setPreimageText('');
+      setPreimageError('');
       finish();
     } catch (error) {
       toast({ title: 'Message not sent', description: error instanceof Error ? error.message : 'Unknown error', variant: 'destructive' });
@@ -218,18 +162,26 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
           </div>
         </div>
       )}
-      {waitingForPayment && !invoice && !waitingExpired && (
-        <p role="status" className="text-sm text-muted-foreground"><Loader2 className="spin" size={13} /> Waiting for your payment to confirm. This can take a minute.</p>
-      )}
-      {waitingExpired && pending && (
-        <div role="status" className="grid gap-2 rounded-md border p-3 text-sm">
-          <p><strong>We have not found your payment yet.</strong> Your message of {pending.amount.toLocaleString()} sats is saved and has not been sent.</p>
-          <p className="text-muted-foreground">If your wallet says the payment went through, the creator's Lightning service may still be publishing the receipt. Check again in a minute. Do not pay a second time.</p>
+      {pending && (
+        <div role="group" aria-label="Enter payment proof" className="grid gap-2 rounded-md border p-3 text-sm">
+          <p><strong>Enter the payment proof.</strong> Your wallet did not confirm the payment to Velvet. Find the payment in your wallet’s history, and copy its <em>preimage</em> or <em>payment proof</em> (a 64-character hex code). Paste it below. Your message of {pending.amount.toLocaleString()} sats is saved and has not been sent.</p>
+          <Label htmlFor="velvet-preimage">Payment proof (preimage)</Label>
+          <Input
+            id="velvet-preimage"
+            value={preimageText}
+            onChange={(event) => { setPreimageText(event.target.value); setPreimageError(''); }}
+            placeholder="64 hex characters"
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={preimageError !== ''}
+            aria-describedby={preimageError ? 'velvet-preimage-error' : undefined}
+          />
+          {preimageError && <small id="velvet-preimage-error" className="text-destructive">{preimageError}</small>}
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={() => void checkPendingPayment()} disabled={busy}>
-              {busy ? <Loader2 className="spin" size={14} /> : null} I’ve paid, check again
+            <Button size="sm" onClick={() => void confirmPreimage()} disabled={busy || preimageText.trim() === ''}>
+              {busy ? <Loader2 className="spin" size={14} /> : null} Send with this proof
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => { setPending(undefined); setWaitingExpired(false); setWaitingForPayment(false); setInvoice(null); setQrUrl(''); }} disabled={busy}>
+            <Button variant="ghost" size="sm" onClick={() => { setPending(undefined); setPreimageText(''); setPreimageError(''); setInvoice(null); setQrUrl(''); }} disabled={busy}>
               Cancel this message
             </Button>
           </div>
@@ -237,30 +189,6 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
       )}
     </div>
   );
-}
-
-/**
- * The creator's Lightning address from their kind 0 profile, fetched at send time.
- * Uses a longer wait than the cached author query, and throws only when the profile
- * really has no Lightning address.
- */
-export async function fetchLightningAddress(
-  nostr: ReturnType<typeof useNostr>['nostr'],
-  creator: string,
-): Promise<{ lud16?: string; lud06?: string }> {
-  const events = await nostr.query([{ kinds: [0], authors: [creator], limit: 1 }], { signal: AbortSignal.timeout(8000) });
-  const event = events[0];
-  if (!event) throw new Error("Could not load this creator's profile. Check your relay connection and try again.");
-  let metadata: { lud16?: unknown; lud06?: unknown };
-  try {
-    metadata = JSON.parse(event.content) as { lud16?: unknown; lud06?: unknown };
-  } catch {
-    throw new Error("This creator's profile could not be read.");
-  }
-  const lud16 = typeof metadata.lud16 === 'string' && metadata.lud16.trim() ? metadata.lud16.trim() : undefined;
-  const lud06 = typeof metadata.lud06 === 'string' && metadata.lud06.trim() ? metadata.lud06.trim() : undefined;
-  if (!lud16 && !lud06) throw new Error("This creator has no Lightning address on their profile.");
-  return { lud16, lud06 };
 }
 
 /** Creator-only control: set the message price. Save 0 is not allowed. Messages are paid, so a price is required. */

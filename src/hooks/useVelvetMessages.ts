@@ -2,8 +2,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNostr } from '@nostrify/react';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useNostrPublish } from '@/hooks/useNostrPublish';
-import { invoiceSettled } from '@/lib/velvetPayment';
-import { decodeBolt11 } from '@/lib/bolt11';
+import { decodeBolt11, invoiceCommitsTo } from '@/lib/bolt11';
+import { resolveLnurlPay } from '@/lib/lnurlPay';
+import { fetchCreatorLightning } from '@/lib/velvetPayment';
+import { VELVET_INVOICE_TAG } from '@/lib/velvetMessages';
 import {
   VELVET_MESSAGE_PRICE_D,
   VELVET_MESSAGE_PRICE_KIND,
@@ -72,19 +74,17 @@ async function verifyMessages(
   }
 
   // Each fan's blocks come from the proofs in their own messages, not from relay receipts.
-  // A block counts once, keyed by its payment hash, and only when the invoice is settled.
+  // A block counts once, keyed by its payment hash, and only when its proof checks out.
   const allowed = new Set<string>();
+  const blockChecker = await makeBlockChecker(nostr, me, priceSats, signal);
   for (const messages of fanMessages.values()) {
     const blocks: PaidBlock[] = [];
     const seen = new Set<string>();
     for (const rumor of messages) {
-      const proof = blockFromProof(rumor, { priceSats }, decodeBolt11);
-      if (!proof || seen.has(proof.key)) continue;
-      if (!proof.verifyUrl) continue;
-      const settled = await invoiceSettledCached(proof.verifyUrl, proof.key).catch(() => false);
-      if (!settled) continue;
-      seen.add(proof.key);
-      blocks.push({ id: proof.key, startedAt: proof.startedAt });
+      const block = await blockChecker(rumor);
+      if (!block || seen.has(block.key)) continue;
+      seen.add(block.key);
+      blocks.push({ id: block.key, startedAt: block.startedAt });
     }
     const result = allocateMessages(
       messages.map((rumor) => ({ id: rumor.id, createdAt: rumor.created_at })),
@@ -97,16 +97,38 @@ async function verifyMessages(
   return rumors.filter((rumor) => rumor.pubkey === me || allowed.has(rumor.id));
 }
 
-/** Settlement results by payment hash. A settled invoice stays settled, so it is cached for the session. */
-const settledCache = new Map<string, Promise<boolean>>();
-
-function invoiceSettledCached(verifyUrl: string, paymentHash: string): Promise<boolean> {
-  let result = settledCache.get(paymentHash);
-  if (!result) {
-    result = invoiceSettled(verifyUrl);
-    settledCache.set(paymentHash, result);
+/**
+ * Build the check that decides whether a message's proof opens a block for this creator.
+ * The creator's LNURL metadata is fetched once, because the invoice's description hash must match it.
+ * A proof must satisfy blockFromProof (amount, hash, preimage) and the description-hash binding.
+ */
+async function makeBlockChecker(
+  nostr: ReturnType<typeof useNostr>['nostr'],
+  creator: string,
+  priceSats: number,
+  signal: AbortSignal,
+): Promise<(rumor: ChatRumor) => Promise<{ key: string; startedAt: number } | undefined>> {
+  let metadata: string | undefined;
+  try {
+    const lightning = await fetchCreatorLightning(nostr, creator, signal);
+    metadata = (await resolveLnurlPay(lightning, signal)).metadata;
+  } catch {
+    metadata = undefined;
   }
-  return result;
+  return async (rumor) => {
+    if (!metadata) return undefined;
+    const proof = blockFromProof(rumor, { priceSats }, decodeBolt11);
+    if (!proof) return undefined;
+    // A malformed invoice must reject this one message, not abort the whole inbox.
+    try {
+      const decoded = decodeBolt11(rumor.tags.find(([n]) => n === VELVET_INVOICE_TAG)?.[1] ?? '');
+      // The invoice must be bound to this creator's Lightning address metadata.
+      if (!decoded.descriptionHash || !invoiceCommitsTo(decoded, [metadata])) return undefined;
+    } catch {
+      return undefined;
+    }
+    return proof;
+  };
 }
 
 /**
@@ -129,16 +151,15 @@ export function useFanBlock(creatorPubkey: string, fanPubkey: string, priceSats:
         if (rumor && rumor.pubkey === fanPubkey && otherParty(rumor, fanPubkey) === creatorPubkey) sent.push(rumor);
       }
 
-      // Count blocks the same way the creator does: from the proofs in the messages, each settled once.
+      // Count blocks the same way the creator does: the same proof check, each payment counted once.
+      const checker = await makeBlockChecker(nostr, creatorPubkey, priceSats, signal);
       const blocks: PaidBlock[] = [];
       const seen = new Set<string>();
       for (const rumor of sent) {
-        const proof = blockFromProof(rumor, { priceSats }, decodeBolt11);
-        if (!proof || seen.has(proof.key) || !proof.verifyUrl) continue;
-        const settled = await invoiceSettledCached(proof.verifyUrl, proof.key).catch(() => false);
-        if (!settled) continue;
-        seen.add(proof.key);
-        blocks.push({ id: proof.key, startedAt: proof.startedAt });
+        const block = await checker(rumor);
+        if (!block || seen.has(block.key)) continue;
+        seen.add(block.key);
+        blocks.push({ id: block.key, startedAt: block.startedAt });
       }
       return allocateMessages(
         sent.map((rumor) => ({ id: rumor.id, createdAt: rumor.created_at })),
@@ -201,7 +222,7 @@ export function useSendMessage() {
   const { nostr } = useNostr();
   const { user } = useCurrentUser();
   const queryClient = useQueryClient();
-  return async (recipient: string, content: string, proof?: { invoice: string; paymentHash: string; verifyUrl?: string }) => {
+  return async (recipient: string, content: string, proof?: { invoice: string; paymentHash: string; preimage: string }) => {
     if (!user?.signer.nip44) throw new Error('Log in with a signer that supports NIP-44 to send messages.');
     // A payment proof is attached only to the first message of a newly paid block.
     const rumor = buildRumor({ senderPubkey: user.pubkey, recipientPubkey: recipient, content, proof });

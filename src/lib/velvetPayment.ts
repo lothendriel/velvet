@@ -117,6 +117,76 @@ export async function prepareProfileInvoice(signer: NostrSigner, req: ProfilePay
  * Check with the Lightning service whether an invoice has been paid (LUD-21).
  * Returns true only when the service reports the invoice settled. Relays are not involved.
  */
+/**
+ * The creator's Lightning address from their kind 0 profile. Throws when the profile is missing,
+ * unreadable, or has no address.
+ */
+export async function fetchCreatorLightning(
+  nostr: { query: (filters: { kinds: number[]; authors: string[]; limit: number }[], opts: { signal: AbortSignal }) => Promise<{ content: string }[]> },
+  creator: string,
+  signal: AbortSignal = AbortSignal.timeout(8000),
+): Promise<{ lud16?: string; lud06?: string }> {
+  const events = await nostr.query([{ kinds: [0], authors: [creator], limit: 1 }], { signal });
+  const event = events[0];
+  if (!event) throw new Error("Could not load this creator's profile. Check your relay connection and try again.");
+  let metadata: { lud16?: unknown; lud06?: unknown };
+  try {
+    metadata = JSON.parse(event.content) as { lud16?: unknown; lud06?: unknown };
+  } catch {
+    throw new Error("This creator's profile could not be read.");
+  }
+  const lud16 = typeof metadata.lud16 === 'string' && metadata.lud16.trim() ? metadata.lud16.trim() : undefined;
+  const lud06 = typeof metadata.lud06 === 'string' && metadata.lud06.trim() ? metadata.lud06.trim() : undefined;
+  if (!lud16 && !lud06) throw new Error("This creator has no Lightning address on their profile.");
+  return { lud16, lud06 };
+}
+
+export interface PlainInvoice {
+  invoice: string;
+  /** Hex payment hash. SHA-256 of the preimage must equal this. */
+  paymentHash: string;
+  amountMsat: number;
+}
+
+/**
+ * A plain Lightning invoice for a creator's message block (LUD-06). No zap request is attached.
+ * Once paid, its preimage proves payment without any relay or provider endpoint.
+ * The invoice's description hash must equal SHA-256 of the creator's LNURL metadata, which binds
+ * the invoice to that Lightning address.
+ */
+export async function prepareMessageInvoice(req: { lud16?: string; lud06?: string; amountSats: number }): Promise<PlainInvoice> {
+  const params = await resolveLnurlPay({ lud16: req.lud16, lud06: req.lud06 });
+  const amountMsat = req.amountSats * 1000;
+  if (amountMsat < params.minSendable || amountMsat > params.maxSendable) {
+    throw new Error(`This lightning address accepts between ${Math.ceil(params.minSendable / 1000)} and ${Math.floor(params.maxSendable / 1000)} sats.`);
+  }
+  const url = new URL(params.callback);
+  url.searchParams.set('amount', String(amountMsat));
+
+  let res: Response;
+  try {
+    res = await fetch(url.toString());
+  } catch {
+    throw new Error("Could not reach this creator's Lightning service. Check your connection and try again.");
+  }
+  const body = (await res.json()) as { pr?: unknown; reason?: unknown };
+  if (!res.ok) throw new Error(`Lightning service error: ${typeof body.reason === 'string' ? body.reason : res.status}`);
+  if (typeof body.pr !== 'string') throw new Error('Lightning service did not return an invoice.');
+
+  // Untrusted until checked: exact amount, and bound to this Lightning address's metadata.
+  const decoded = assertInvoiceAmount(body.pr, amountMsat);
+  // Require a description hash here. invoiceCommitsTo accepts invoices without one, which would
+  // leave the invoice unbound to this address.
+  if (!decoded.descriptionHash || !invoiceCommitsTo(decoded, [params.metadata])) {
+    throw new Error('Lightning service returned an invoice that is not bound to this address. Payment cancelled.');
+  }
+  if (!decoded.paymentHash) throw new Error('Lightning service returned an invoice without a payment hash.');
+  return { invoice: body.pr, paymentHash: decoded.paymentHash.toLowerCase(), amountMsat };
+}
+
+/** Check with the Lightning service whether an invoice has been paid (LUD-21).
+ * Kept for tips' fallback; messages no longer use it.
+ */
 export async function invoiceSettled(verifyUrl: string): Promise<boolean> {
   const res = await fetch(verifyUrl);
   if (!res.ok) return false;
@@ -124,14 +194,17 @@ export async function invoiceSettled(verifyUrl: string): Promise<boolean> {
   return body.settled === true;
 }
 
-/** Pay an invoice through WebLN when available. Returns false when there is no wallet to pay with. */
-export async function payWithWebLN(webln: WebLNProvider | null, invoice: string): Promise<boolean> {
-  if (!webln) return false;
+/**
+ * Pay an invoice through WebLN when available. Returns the preimage the wallet received, which
+ * proves payment. Returns undefined when there is no wallet, or the wallet did not return one.
+ */
+export async function payWithWebLN(webln: WebLNProvider | null, invoice: string): Promise<{ preimage?: string } | undefined> {
+  if (!webln) return undefined;
   let provider = webln;
   if (webln.enable) {
     const enabled = (await webln.enable()) as WebLNProvider | undefined;
     if (enabled) provider = enabled;
   }
-  await provider.sendPayment(invoice);
-  return true;
+  const result = (await provider.sendPayment(invoice)) as { preimage?: unknown } | undefined;
+  return typeof result?.preimage === 'string' ? { preimage: result.preimage } : {};
 }

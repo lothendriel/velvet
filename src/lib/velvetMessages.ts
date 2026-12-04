@@ -16,6 +16,8 @@
  */
 import { NSecSigner, type NostrEvent, type NostrSigner } from '@nostrify/nostrify';
 import { getEventHash, generateSecretKey } from 'nostr-tools';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 
 /** App-data kind for the creator's block price. Documented in NIP.md. */
 export const VELVET_MESSAGE_PRICE_KIND = 30078;
@@ -27,10 +29,13 @@ export const VELVET_PURPOSE_MESSAGE = 'message';
 export const VELVET_CLIENT_TAG = 'Velvet';
 /** Informational tag on a message naming the block receipt. Not trusted; the allocation decides. */
 export const VELVET_RECEIPT_TAG = 'velvet-receipt';
-/** Proof tags on a fan's first message of a block (option A): the invoice, its payment hash, and a verify URL. */
+/**
+ * Proof tags on a fan's first message of a block. The proof is the invoice and its preimage:
+ * SHA-256(preimage) must equal the invoice's payment hash. Only the wallet that paid holds the preimage.
+ */
 export const VELVET_BLOCK_TAG = 'velvet-block';
 export const VELVET_INVOICE_TAG = 'velvet-invoice';
-export const VELVET_VERIFY_TAG = 'velvet-verify';
+export const VELVET_PREIMAGE_TAG = 'velvet-preimage';
 
 /** Fan messages one paid block covers. Creator replies do not count. */
 export const MESSAGE_BLOCK_SIZE = 10;
@@ -106,22 +111,38 @@ export interface PaidBlock {
 }
 
 /**
- * Check the proof a fan attached to a message (option A). A proof is valid when the invoice
- * decodes, charges exactly the block price, and has the payment hash the message names.
- * Settlement is checked separately, by the caller, against the invoice's verify URL.
+ * Whether a preimage proves payment of an invoice with this payment hash: SHA-256(preimage) must
+ * equal the hash. Used by the fan before sending, and by the inbox when it reads a proof.
+ */
+export function isValidProof(paymentHash: string, preimage: string): boolean {
+  const hash = paymentHash.toLowerCase();
+  const pre = preimage.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(hash) || !/^[0-9a-f]{64}$/.test(pre)) return false;
+  return bytesToHex(sha256(hexToBytes(pre))) === hash;
+}
+
+/**
+ * Check the proof a fan attached to a message. A proof opens a block when:
+ *  - the invoice decodes and charges exactly the block price,
+ *  - the invoice's payment hash is the block key the message names, and
+ *  - the preimage the wallet returned hashes (SHA-256) to that payment hash.
+ * The preimage is only known to whoever paid, so the proof cannot be forged from the invoice alone.
  *
- * Returns the block the proof opens: its key (payment hash) and start time (the invoice's
- * own timestamp, which the invoice signature covers), or undefined when the proof is invalid.
+ * The caller must also check that the invoice's description hash binds it to the creator's
+ * Lightning address, since that needs the creator's LNURL metadata.
+ *
+ * Returns the block's key and start time (the invoice's own timestamp, covered by its signature).
  */
 export function blockFromProof(
   rumor: ChatRumor,
   options: { priceSats: number },
-  decode: (invoice: string) => { amountMsat: number | null; paymentHash?: string; timestamp: number },
-): { key: string; startedAt: number; verifyUrl?: string } | undefined {
+  decode: (invoice: string) => { amountMsat: number | null; paymentHash?: string; timestamp: number; descriptionHash?: string },
+): { key: string; startedAt: number } | undefined {
   const block = rumor.tags.find(([n]) => n === VELVET_BLOCK_TAG)?.[1]?.toLowerCase();
   const invoice = rumor.tags.find(([n]) => n === VELVET_INVOICE_TAG)?.[1];
-  const verifyUrl = rumor.tags.find(([n]) => n === VELVET_VERIFY_TAG)?.[1];
-  if (!block || !invoice) return undefined;
+  const preimage = rumor.tags.find(([n]) => n === VELVET_PREIMAGE_TAG)?.[1]?.toLowerCase();
+  if (!block || !invoice || !preimage) return undefined;
+  if (!/^[0-9a-f]{64}$/.test(preimage)) return undefined;
   let decoded: ReturnType<typeof decode>;
   try {
     decoded = decode(invoice);
@@ -131,17 +152,10 @@ export function blockFromProof(
   // The invoice must charge exactly the block price, and must be the one this block names.
   if (decoded.amountMsat !== options.priceSats * 1000) return undefined;
   if (!decoded.paymentHash || decoded.paymentHash.toLowerCase() !== block) return undefined;
-  // Only an https verify URL is accepted. The caller uses it to confirm settlement.
-  let safeVerify: string | undefined;
-  if (verifyUrl) {
-    try {
-      const parsed = new URL(verifyUrl);
-      if (parsed.protocol === 'https:') safeVerify = parsed.toString();
-    } catch {
-      safeVerify = undefined;
-    }
-  }
-  return { key: block, startedAt: decoded.timestamp, verifyUrl: safeVerify };
+  // Payment proof: the preimage must be the one whose hash the invoice commits to.
+  const computed = bytesToHex(sha256(hexToBytes(preimage)));
+  if (computed !== block) return undefined;
+  return { key: block, startedAt: decoded.timestamp };
 }
 
 /** A fan message, reduced to what the allocation needs. */
@@ -229,8 +243,8 @@ export function buildRumor(options: {
   recipientPubkey: string;
   content: string;
   receiptId?: string;
-  /** Proof for a new block: the invoice, its payment hash, and the verify URL. Only on a block's first message. */
-  proof?: { invoice: string; paymentHash: string; verifyUrl?: string };
+  /** Proof for a new block: the invoice, its payment hash, and the wallet's preimage. Only on a block's first message. */
+  proof?: { invoice: string; paymentHash: string; preimage: string };
   createdAt?: number;
 }): ChatRumor {
   // Tags are encrypted inside the gift wrap. The client tag marks the message as sent on Velvet.
@@ -239,7 +253,7 @@ export function buildRumor(options: {
   if (options.proof) {
     tags.push([VELVET_BLOCK_TAG, options.proof.paymentHash]);
     tags.push([VELVET_INVOICE_TAG, options.proof.invoice]);
-    if (options.proof.verifyUrl) tags.push([VELVET_VERIFY_TAG, options.proof.verifyUrl]);
+    tags.push([VELVET_PREIMAGE_TAG, options.proof.preimage]);
   }
   const base = {
     kind: 14 as const,

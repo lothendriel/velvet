@@ -11,7 +11,7 @@ import { useWallet } from '@/hooks/useWallet';
 import { useToast } from '@/hooks/useToast';
 import { useNostr } from '@nostrify/react';
 import { prepareProfileInvoice, payWithWebLN } from '@/lib/velvetPayment';
-import { fetchLightningAddress } from '@/components/VelvetMessages';
+import { fetchCreatorLightning } from '@/lib/velvetPayment';
 import { useAppContext } from '@/hooks/useAppContext';
 import { applyVelvetOverrides } from '@/lib/velvetRelays';
 import { MAX_TIP_SATS } from '@/lib/velvetMessages';
@@ -101,7 +101,7 @@ export function ProfilePaymentDialog({
         .filter((relay) => relay.write)
         .map((relay) => relay.url);
       // Read the creator's Lightning address at send time, not from the cached profile.
-      const lightning = await fetchLightningAddress(nostr, recipientPubkey);
+      const lightning = await fetchCreatorLightning(nostr, recipientPubkey);
       const prepared = await prepareProfileInvoice(user.signer, {
         recipientPubkey, lud16: lightning.lud16, lud06: lightning.lud06, amountSats: amount,
         comment: purpose ? 'Velvet message' : 'Velvet tip', purpose, relays,
@@ -111,7 +111,8 @@ export function ProfilePaymentDialog({
       setQrUrl(url);
       // Pay straight from a connected wallet when one is available.
       if (activeNWC || webln) {
-        const paid = await payWithWebLN(webln, prepared.invoice).catch(() => false);
+        // payWithWebLN resolves to the wallet's result, or rejects if the wallet declined.
+        const paid = await payWithWebLN(webln, prepared.invoice).then(() => true, () => false);
         if (paid) {
           toast({ title: 'Payment sent', description: `You sent ${amount.toLocaleString()} sats.` });
           onPaid?.();
