@@ -45,8 +45,11 @@ export function MessagesPage() {
         ) : threads.length === 0 ? (
           <div className="profile-empty"><Lock size={20} /><strong>No messages yet</strong><span>Messages from fans appear here once they have paid to message you.</span></div>
         ) : (
-          <div className="grid gap-4 md:grid-cols-[minmax(0,260px)_1fr]">
-            <ThreadList threads={threads} activePeer={active?.peer} onSelect={(peer) => setParams({ with: peer })} />
+          // items-start stops the name list stretching to the height of the conversation.
+          <div className="grid items-start gap-4 md:grid-cols-[minmax(0,260px)_1fr]">
+            <div className="md:sticky md:top-20">
+              <ThreadList threads={threads} activePeer={active?.peer} onSelect={(peer) => setParams({ with: peer })} />
+            </div>
             {active && <ThreadView key={active.peer} thread={active} />}
           </div>
         )}
@@ -65,7 +68,7 @@ function ThreadList({ threads, activePeer, onSelect }: { threads: Thread[]; acti
             type="button"
             onClick={() => onSelect(thread.peer)}
             aria-current={thread.peer === activePeer ? 'true' : undefined}
-            className={`secondary-button w-full justify-start ${thread.peer === activePeer ? 'selected' : ''}`}
+            className={`flex w-full items-center justify-start rounded-lg border px-3 py-2 text-left text-sm transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${thread.peer === activePeer ? 'border-primary bg-accent' : 'bg-card'}`}
           >
             <PeerName pubkey={thread.peer} />
           </button>
