@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { Copy, Check, Mail, Send, Loader2 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
-import { useAuthor } from '@/hooks/useAuthor';
 import { useToast } from '@/hooks/useToast';
 import { useWallet } from '@/hooks/useWallet';
 import { useNostr } from '@nostrify/react';
@@ -29,7 +28,6 @@ const RECEIPT_POLL_MS = 3000;
 export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const { user } = useCurrentUser();
   const price = useMessagePrice(pubkey);
-  const { data: author } = useAuthor(pubkey);
   const { nostr } = useNostr();
   const { config } = useAppContext();
   const { webln, activeNWC } = useWallet();
@@ -82,10 +80,13 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
       const relays = applyVelvetOverrides(config.relayMetadata.relays, config.velvetRelayOverrides ?? {})
         .filter((relay) => relay.write)
         .map((relay) => relay.url);
+      // Read the creator's Lightning address at send time. The cached author query can be empty
+      // when relays were slow on the first load, so fetch the profile again with a longer wait.
+      const lightning = await fetchLightningAddress(nostr, pubkey);
       const prepared = await prepareProfileInvoice(user.signer, {
         recipientPubkey: pubkey,
-        lud16: author?.metadata?.lud16,
-        lud06: author?.metadata?.lud06,
+        lud16: lightning.lud16,
+        lud06: lightning.lud06,
         amountSats: priceSats,
         comment: 'Velvet message',
         purpose: VELVET_PURPOSE_MESSAGE,
@@ -174,6 +175,30 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
       )}
     </div>
   );
+}
+
+/**
+ * The creator's Lightning address from their kind 0 profile, fetched at send time.
+ * Uses a longer wait than the cached author query, and throws only when the profile
+ * really has no Lightning address.
+ */
+export async function fetchLightningAddress(
+  nostr: ReturnType<typeof useNostr>['nostr'],
+  creator: string,
+): Promise<{ lud16?: string; lud06?: string }> {
+  const events = await nostr.query([{ kinds: [0], authors: [creator], limit: 1 }], { signal: AbortSignal.timeout(8000) });
+  const event = events[0];
+  if (!event) throw new Error("Could not load this creator's profile. Check your relay connection and try again.");
+  let metadata: { lud16?: unknown; lud06?: unknown };
+  try {
+    metadata = JSON.parse(event.content) as { lud16?: unknown; lud06?: unknown };
+  } catch {
+    throw new Error("This creator's profile could not be read.");
+  }
+  const lud16 = typeof metadata.lud16 === 'string' && metadata.lud16.trim() ? metadata.lud16.trim() : undefined;
+  const lud06 = typeof metadata.lud06 === 'string' && metadata.lud06.trim() ? metadata.lud06.trim() : undefined;
+  if (!lud16 && !lud06) throw new Error("This creator has no Lightning address on their profile.");
+  return { lud16, lud06 };
 }
 
 /** Find a fee receipt for this exact message zap request. Returns the receipt id, or undefined. */

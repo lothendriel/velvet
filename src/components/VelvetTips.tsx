@@ -11,6 +11,7 @@ import { useWallet } from '@/hooks/useWallet';
 import { useToast } from '@/hooks/useToast';
 import { useNostr } from '@nostrify/react';
 import { prepareProfileInvoice, payWithWebLN } from '@/lib/velvetPayment';
+import { fetchLightningAddress } from '@/components/VelvetMessages';
 import { useAppContext } from '@/hooks/useAppContext';
 import { applyVelvetOverrides } from '@/lib/velvetRelays';
 import { MAX_TIP_SATS } from '@/lib/velvetMessages';
@@ -99,8 +100,10 @@ export function ProfilePaymentDialog({
       const relays = applyVelvetOverrides(config.relayMetadata.relays, config.velvetRelayOverrides ?? {})
         .filter((relay) => relay.write)
         .map((relay) => relay.url);
+      // Read the creator's Lightning address at send time, not from the cached profile.
+      const lightning = await fetchLightningAddress(nostr, recipientPubkey);
       const prepared = await prepareProfileInvoice(user.signer, {
-        recipientPubkey, lud16, lud06, amountSats: amount,
+        recipientPubkey, lud16: lightning.lud16, lud06: lightning.lud06, amountSats: amount,
         comment: purpose ? 'Velvet message' : 'Velvet tip', purpose, relays,
       });
       setInvoice(prepared.invoice);
