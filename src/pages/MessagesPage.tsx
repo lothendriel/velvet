@@ -45,7 +45,6 @@ export function MessagesPage() {
         ) : threads.length === 0 ? (
           <div className="profile-empty"><Lock size={20} /><strong>No messages yet</strong><span>Messages from fans appear here once they have paid to message you.</span></div>
         ) : (
-          // items-start stops the name list stretching to the height of the conversation.
           <div className="grid items-start gap-4 md:grid-cols-[minmax(0,260px)_1fr]">
             <div className="md:sticky md:top-20">
               <ThreadList threads={threads} activePeer={active?.peer} onSelect={(peer) => setParams({ with: peer })} />
