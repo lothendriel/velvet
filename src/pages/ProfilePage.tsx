@@ -102,6 +102,13 @@ export function ProfilePage({ pubkey }: ProfilePageProps) {
   const viewerPubkey = user?.pubkey;
   const [actionError, setActionError] = useState('');
   const [creatorTab, setCreatorTab] = useState<CreatorTab>(() => tabFromHash(window.location.hash));
+  // Relays can be slow or unreachable. After a short wait, stop showing the loading skeleton and
+  // render the profile with whatever has loaded, so the page never stays blank.
+  const [loadTimedOut, setLoadTimedOut] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setLoadTimedOut(true), 8000);
+    return () => window.clearTimeout(timer);
+  }, [pubkey]);
 
   // Keep the tab in sync with the URL hash, so back/forward and shared links work.
   useEffect(() => {
@@ -216,7 +223,7 @@ export function ProfilePage({ pubkey }: ProfilePageProps) {
     }
   };
 
-  if (authorQuery.isPending || (profileViewMode === 'automatic' && roleQuery.isPending)) return <ProfileLoading />;
+  if (!loadTimedOut && (authorQuery.isPending || (profileViewMode === 'automatic' && roleQuery.isPending))) return <ProfileLoading />;
 
   const setCreatorStatus = async (shouldOptIn: boolean) => {
     if (!user || !isOwnProfile || isPublishing) return;
