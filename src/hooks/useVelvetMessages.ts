@@ -45,29 +45,6 @@ export function useSetMessagePrice(creatorPubkey: string) {
 }
 
 /**
- * Whether the signed-in fan has paid the creator's message fee. Checks for a receipt
- * signed by the creator's Lightning service with the message purpose tag.
- */
-export function useMessageAccess(creatorPubkey: string | undefined, priceSats: number | undefined) {
-  const { nostr } = useNostr();
-  const { user } = useCurrentUser();
-  const fan = user?.pubkey ?? '';
-  return useQuery({
-    queryKey: ['velvet-message-access', creatorPubkey ?? '', fan, priceSats ?? 0],
-    queryFn: async ({ signal }) => {
-      if (!creatorPubkey || !priceSats) return { paid: true, receiptId: undefined as string | undefined };
-      const receipts = await nostr.query([{ kinds: [9735], '#p': [creatorPubkey], limit: 100 }], { signal });
-      const serviceKey = await authorServicePubkey(nostr, creatorPubkey, signal);
-      if (!serviceKey) return { paid: false, receiptId: undefined };
-      const receipt = receipts.find((r) => receiptPaysMessageFee(r, { creatorPubkey, fanPubkey: fan, priceSats, nostrServicePubkey: serviceKey }));
-      return { paid: Boolean(receipt), receiptId: receipt?.id };
-    },
-    enabled: Boolean(creatorPubkey && fan && priceSats),
-    staleTime: 10_000,
-  });
-}
-
-/**
  * Keep only messages a fan paid for. A message from someone else to the signed-in user
  * must name a receipt that is a valid message-fee payment to this user. Messages the user sent
  * are kept regardless, because the user is the sender.

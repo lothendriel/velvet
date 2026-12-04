@@ -1,99 +1,205 @@
-import { useState } from 'react';
-import { Lock, Mail, Send, Loader2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Copy, Check, Lock, Mail, Send, Loader2 } from 'lucide-react';
+import QRCode from 'qrcode';
+import { useQueryClient } from '@tanstack/react-query';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useAuthor } from '@/hooks/useAuthor';
 import { useToast } from '@/hooks/useToast';
+import { useWallet } from '@/hooks/useWallet';
+import { useNostr } from '@nostrify/react';
+import { useAppContext } from '@/hooks/useAppContext';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { ProfilePaymentDialog } from '@/components/VelvetTips';
-import { useMessageAccess, useMessagePrice, useSendMessage, useVelvetInbox, useSetMessagePrice } from '@/hooks/useVelvetMessages';
-import { MAX_MESSAGE_PRICE_SATS } from '@/lib/velvetMessages';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { applyVelvetOverrides } from '@/lib/velvetRelays';
+import { prepareProfileInvoice, payWithWebLN } from '@/lib/velvetPayment';
+import { useMessagePrice, useSendMessage, useVelvetInbox, useSetMessagePrice } from '@/hooks/useVelvetMessages';
+import { authorServicePubkey } from '@/components/VelvetUnlock';
+import { MAX_MESSAGE_PRICE_SATS, VELVET_PURPOSE_MESSAGE, receiptPaysMessageFee } from '@/lib/velvetMessages';
+
+/** How long to wait for the fee receipt after an invoice is shown. */
+const RECEIPT_WAIT_MS = 3 * 60 * 1000;
+const RECEIPT_POLL_MS = 3000;
 
 /**
- * On a creator profile. Shows the creator's message price. A fan who has not paid gets
- * the fee dialog. A fan who has paid gets a composer for one message.
+ * Message box on a creator profile. The text box is always visible. Sending a message
+ * from a creator with a price first asks the fan to pay the fee. The message goes out
+ * after the receipt for that fee arrives, and it names the receipt.
  */
 export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const { user } = useCurrentUser();
   const price = useMessagePrice(pubkey);
-  const access = useMessageAccess(pubkey, price.data);
   const { data: author } = useAuthor(pubkey);
+  const { nostr } = useNostr();
+  const { config } = useAppContext();
+  const { webln, activeNWC } = useWallet();
+  const send = useSendMessage();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
-  const isMe = user?.pubkey === pubkey;
+  const [invoice, setInvoice] = useState<string | null>(null);
+  const [qrUrl, setQrUrl] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [waitingForPayment, setWaitingForPayment] = useState(false);
+  const cancelRef = useRef(false);
 
-  if (!user || isMe) return null;
-  // Creators who set no price accept messages for free. Show the composer directly.
+  useEffect(() => () => { cancelRef.current = true; }, []);
+
+  if (!user || user.pubkey === pubkey) return null;
+
   const priceSats = price.data;
-  if (priceSats === undefined) {
-    return <MessageComposer recipient={pubkey} receiptId={undefined} label="Send a message" />;
-  }
+  const isPaid = priceSats !== undefined;
+  const canSend = text.trim().length > 0 && !busy;
 
-  const paid = access.data?.paid === true;
+  /** Wait for a fee receipt from this fan to this creator. Returns its id, or undefined on timeout. */
+  const waitForReceipt = async (zapRequestId: string): Promise<string | undefined> => {
+    const deadline = Date.now() + RECEIPT_WAIT_MS;
+    while (Date.now() < deadline && !cancelRef.current) {
+      const access = await queryClient.fetchQuery({
+        queryKey: ['velvet-message-receipt', pubkey, user.pubkey, zapRequestId],
+        queryFn: () => findReceipt(nostr, pubkey, user.pubkey, priceSats ?? 0, zapRequestId),
+        staleTime: 0,
+      });
+      if (access) return access;
+      await new Promise((resolve) => setTimeout(resolve, RECEIPT_POLL_MS));
+    }
+    return undefined;
+  };
+
+  const submit = async () => {
+    if (!canSend) return;
+    const body = text.trim();
+    setBusy(true);
+    try {
+      // Free-message creators need no payment.
+      if (!isPaid) {
+        await send(pubkey, body, '');
+        finish();
+        return;
+      }
+      const relays = applyVelvetOverrides(config.relayMetadata.relays, config.velvetRelayOverrides ?? {})
+        .filter((relay) => relay.write)
+        .map((relay) => relay.url);
+      const prepared = await prepareProfileInvoice(user.signer, {
+        recipientPubkey: pubkey,
+        lud16: author?.metadata?.lud16,
+        lud06: author?.metadata?.lud06,
+        amountSats: priceSats,
+        comment: 'Velvet message',
+        purpose: VELVET_PURPOSE_MESSAGE,
+        relays,
+      });
+
+      // Pay straight from a connected wallet when one is available. Otherwise show the invoice.
+      const paidByWallet = (activeNWC || webln) ? await payWithWebLN(webln, prepared.invoice).catch(() => false) : false;
+      if (!paidByWallet) {
+        setInvoice(prepared.invoice);
+        setQrUrl(await QRCode.toDataURL(prepared.invoice.toUpperCase(), { width: 240, margin: 1 }));
+      }
+      setWaitingForPayment(true);
+
+      const receiptId = await waitForReceipt(prepared.zapRequest.id);
+      if (!receiptId) {
+        throw new Error('Payment not detected yet. Your message was not sent. Try again once you have paid.');
+      }
+      await send(pubkey, body, receiptId);
+      finish();
+    } catch (error) {
+      toast({ title: 'Message not sent', description: error instanceof Error ? error.message : 'Unknown error', variant: 'destructive' });
+    } finally {
+      setBusy(false);
+      setWaitingForPayment(false);
+    }
+  };
+
+  const finish = () => {
+    setText('');
+    setInvoice(null);
+    setQrUrl('');
+    setSent(true);
+    toast({ title: 'Message sent' });
+  };
+
+  const copy = async () => {
+    if (!invoice) return;
+    await navigator.clipboard.writeText(invoice);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
   return (
-    <div className="grid gap-2 rounded-lg border p-4">
+    <div className="grid gap-3 rounded-lg border p-4">
       <div className="flex items-center gap-2 text-sm">
         <Mail size={15} />
-        <span>Messages cost <strong>{priceSats.toLocaleString()} sats</strong> per message to this creator.</span>
+        {isPaid
+          ? <span>Messages to this creator cost <strong>{priceSats.toLocaleString()} sats</strong> each.</span>
+          : <span>Send this creator a private message.</span>}
       </div>
-      {paid && access.data?.receiptId ? (
-        <MessageComposer recipient={pubkey} receiptId={access.data.receiptId} label="Send your message" onSent={() => setSent(true)} />
-      ) : sent ? (
-        <p className="text-sm text-muted-foreground">Message sent.</p>
-      ) : (
-        <ProfilePaymentDialog
-          recipientPubkey={pubkey}
-          lud16={author?.metadata?.lud16}
-          lud06={author?.metadata?.lud06}
-          title="Pay to message"
-          description="Your payment opens a private message thread with this creator. The creator is paid in full."
-          defaultAmount={priceSats}
-          fixedAmount={priceSats}
-          purpose="message"
-          triggerLabel={`Pay ${priceSats.toLocaleString()} sats to message`}
-          triggerClassName="primary-button"
-          onPaid={() => void access.refetch()}
-        />
+      <Label htmlFor="velvet-message-text">Your message</Label>
+      <Textarea
+        id="velvet-message-text"
+        value={text}
+        onChange={(event) => { setText(event.target.value); setSent(false); }}
+        maxLength={2000}
+        rows={3}
+        placeholder="Write your message…"
+      />
+      <div className="flex items-center justify-between gap-2">
+        <Button onClick={() => void submit()} disabled={!canSend}>
+          {busy ? <Loader2 className="spin" size={14} /> : <Send size={14} />}
+          {isPaid ? `Pay ${priceSats.toLocaleString()} sats and send` : 'Send message'}
+        </Button>
+        {sent && <span className="text-sm text-muted-foreground">Message sent.</span>}
+      </div>
+
+      {invoice && (
+        <div className="grid gap-2">
+          <p className="text-sm text-muted-foreground">Pay exactly {priceSats.toLocaleString()} sats with any Lightning wallet. Your message sends once payment is confirmed.</p>
+          {qrUrl && <img src={qrUrl} alt="Lightning invoice QR code" className="mx-auto rounded-lg" />}
+          <div className="flex items-center gap-2">
+            <code className="flex-1 truncate rounded bg-muted px-2 py-1 text-xs">{invoice}</code>
+            <Button variant="outline" size="sm" onClick={() => void copy()}>
+              {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy'}
+            </Button>
+          </div>
+        </div>
+      )}
+      {waitingForPayment && !invoice && (
+        <p className="text-sm text-muted-foreground"><Loader2 className="spin" size={13} /> Waiting for your payment to confirm…</p>
       )}
     </div>
   );
 }
 
-/** A single message composer. Sends a NIP-17 message that names the receipt that paid for it. */
-function MessageComposer({ recipient, receiptId, label, onSent }: { recipient: string; receiptId: string | undefined; label: string; onSent?: () => void }) {
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const send = useSendMessage();
-  const { toast } = useToast();
-
-  const submit = async () => {
-    if (!text.trim()) return;
-    setBusy(true);
+/** Find a fee receipt for this exact message zap request. Returns the receipt id, or undefined. */
+async function findReceipt(
+  nostr: ReturnType<typeof useNostr>['nostr'],
+  creator: string,
+  fan: string,
+  priceSats: number,
+  zapRequestId: string,
+): Promise<string | undefined> {
+  const receipts = await nostr.query([{ kinds: [9735], '#p': [creator], limit: 100 }]);
+  const serviceKey = await authorServicePubkey(nostr, creator);
+  if (!serviceKey) return undefined;
+  const match = receipts.find((receipt) => {
+    if (!receiptPaysMessageFee(receipt, { creatorPubkey: creator, fanPubkey: fan, priceSats, nostrServicePubkey: serviceKey })) return false;
+    // The receipt must come from this exact zap request, not any earlier one.
+    const description = receipt.tags.find(([n]) => n === 'description')?.[1];
     try {
-      await send(recipient, text.trim(), receiptId ?? '');
-      setText('');
-      toast({ title: 'Message sent' });
-      onSent?.();
-    } catch (error) {
-      toast({ title: 'Message not sent', description: error instanceof Error ? error.message : 'Unknown error', variant: 'destructive' });
-    } finally {
-      setBusy(false);
+      return (JSON.parse(description ?? '') as { id?: string }).id === zapRequestId;
+    } catch {
+      return false;
     }
-  };
-
-  return (
-    <div className="grid gap-2">
-      <Label htmlFor="velvet-message-text">{label}</Label>
-      <Textarea id="velvet-message-text" value={text} onChange={(event) => setText(event.target.value)} maxLength={2000} rows={3} />
-      <Button onClick={() => void submit()} disabled={busy || !text.trim()}>
-        {busy ? <Loader2 className="spin" size={14} /> : <Send size={14} />} Send
-      </Button>
-    </div>
-  );
+  });
+  return match?.id;
 }
 
-/** Creator-only control: set the message price, or 0 to accept messages for free. */
+/** Creator-only control: set the message price. Save 0 is not allowed. Messages are paid, so a price is required. */
 export function MessagePriceEditor({ pubkey }: { pubkey: string }) {
   const price = useMessagePrice(pubkey);
   const setPrice = useSetMessagePrice(pubkey);
@@ -124,7 +230,7 @@ export function MessagePriceEditor({ pubkey }: { pubkey: string }) {
         <Input id="velvet-message-price" type="number" inputMode="numeric" min={1} max={MAX_MESSAGE_PRICE_SATS} value={current} onChange={(event) => setValue(event.target.value)} aria-invalid={!valid} />
         <Button onClick={() => void save()} disabled={!valid || busy}>Save</Button>
       </div>
-      <small className="text-muted-foreground">Fans pay this to open a message thread with you. Each message is paid separately.</small>
+      <small className="text-muted-foreground">Fans pay this for each message they send you.</small>
     </div>
   );
 }
