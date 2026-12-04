@@ -483,7 +483,10 @@
   .mobile-menu { display:inline-grid; flex:0 0 auto; }
   .brand-lockup { font-size:19px; gap:7px; }
   .brand-mark { width:27px; height:27px; }
-  .top-search { height:35px; padding:0 9px; gap:7px; }
+  .top-search { height:35px; flex:1 1 0; min-width:0; max-width:none; padding:0 9px; gap:7px; }
+  .topbar > * { min-width:0; }
+  .top-actions { flex:0 0 auto; }
+  .topbar .brand-lockup { flex:0 0 auto; }
   .top-search input { font-size:11px; }
   .top-search input::placeholder { color:transparent; }
   .top-search kbd { display:none; }

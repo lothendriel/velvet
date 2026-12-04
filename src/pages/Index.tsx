@@ -49,9 +49,8 @@ const Index = () => {
   const [search, setSearch] = useState('');
   const [mobileNav, setMobileNav] = useState(false);
   const { nostr } = useNostr();
-  const { user, metadata } = useCurrentUser();
+  const { user } = useCurrentUser();
   const { theme, setTheme } = useTheme();
-  const currentProfileName = metadata?.display_name || metadata?.name || '';
   const feed = useVelvetFeed();
   // Creator status check: a user can post only when their own Velvet creator list is opted in.
   const ownCreatorQuery = useQuery({
@@ -89,7 +88,7 @@ const Index = () => {
         <button className="icon-button mobile-menu" aria-label="Open menu" onClick={() => setMobileNav(!mobileNav)}>{mobileNav ? <X size={20} /> : <Menu size={20} />}</button>
         <a href="/" className="brand-lockup"><span className="brand-mark">v.</span><span>velvet<span className="brand-dot">.</span></span></a>
         <div className="top-search"><Search size={17} /><input aria-label="Search Velvet" placeholder="Search creator posts…" value={search} onChange={(event) => setSearch(event.target.value)} /><kbd>⌘ K</kbd></div>
-        <div className="top-actions"><VelvetThemeToggle theme={theme} setTheme={setTheme} />{user && <WalletModal />}<button className="icon-button" aria-label="Notifications"><Bell size={19} /><i /></button>{user && <Link className="profile-chip" to={`/${nip19.npubEncode(user.pubkey)}`}><span>{currentProfileName || 'My profile'}</span><ArrowRight size={14} /></Link>}<LoginArea className="login-area" /></div>
+        <div className="top-actions"><VelvetThemeToggle theme={theme} setTheme={setTheme} />{user && <WalletModal />}<button className="icon-button" aria-label="Notifications"><Bell size={19} /><i /></button><LoginArea className="login-area" /></div>
       </header>
 
       <div className="app-layout">
