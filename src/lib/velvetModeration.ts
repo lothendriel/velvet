@@ -110,6 +110,19 @@ export function fetchApprovedQueue(signer: NostrSigner): Promise<{ creators: { p
   return request(signer, 'GET', '/api/moderation/approved');
 }
 
+export interface HiddenItem {
+  target_ref: string;
+  target_type: 'post' | 'profile';
+  hidden_by: string;
+  reason: string;
+  created_at: number;
+}
+
+/** Moderator: every hidden post and profile, including items with no open report. */
+export function fetchHiddenQueue(signer: NostrSigner): Promise<{ hidden: HiddenItem[] }> {
+  return request(signer, 'GET', '/api/moderation/hidden');
+}
+
 /** Whether the signed-in account is a Velvet moderator. The Worker decides, not the browser. */
 export function fetchModeratorStatus(signer: NostrSigner): Promise<{ moderator: boolean }> {
   return request(signer, 'GET', '/api/moderation/status');

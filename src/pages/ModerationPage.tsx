@@ -12,7 +12,9 @@ import {
   decideApplication,
   fetchApplicationQueue,
   fetchApprovedQueue,
+  fetchHiddenQueue,
   type CreatorDecision,
+  type HiddenItem,
   fetchReportQueue,
   takeModerationAction,
   type ModerationAction,
@@ -54,8 +56,9 @@ export function ModerationPage() {
       return takeModerationAction(user.signer, input);
     },
     onSuccess: async (_data, input) => {
-      setMessage(input.action === 'dismiss_report' ? 'Report dismissed.' : 'Saved.');
+      setMessage(input.action === 'dismiss_report' ? 'Report dismissed.' : input.action.startsWith('unhide') ? 'Restored.' : 'Saved.');
       await queryClient.invalidateQueries({ queryKey: ['velvet-moderation-queue'] });
+      await queryClient.invalidateQueries({ queryKey: ['velvet-moderation-hidden'] });
       await queryClient.invalidateQueries({ queryKey: ['velvet-hidden'] });
     },
     onError: (error) => setMessage(error.message),
@@ -76,6 +79,16 @@ export function ModerationPage() {
     queryFn: () => {
       if (!user) throw new Error('Sign in to moderate.');
       return fetchApprovedQueue(user.signer);
+    },
+    enabled: Boolean(user),
+    retry: false,
+  });
+
+  const hiddenQuery = useQuery({
+    queryKey: ['velvet-moderation-hidden', user?.pubkey ?? ''],
+    queryFn: () => {
+      if (!user) throw new Error('Sign in to moderate.');
+      return fetchHiddenQueue(user.signer);
     },
     enabled: Boolean(user),
     retry: false,
@@ -133,6 +146,38 @@ export function ModerationPage() {
           <p>Open reports, newest first. Hiding removes a post or profile from Velvet’s feeds and directory. The original Nostr events are not deleted.</p>
         </section>
         {message && <p className="profile-action-error" role="status">{message}</p>}
+        <section className="profile-hero guidelines-hero moderation-section" aria-labelledby="hidden-items-title">
+          <span className="eyebrow">HIDDEN ITEMS</span>
+          <h2 id="hidden-items-title">Hidden posts and profiles</h2>
+          <p>Everything currently hidden from Velvet, including items whose reports were already closed. Restoring an item brings it back to the feeds and directory.</p>
+        </section>
+        {!user ? null : hiddenQuery.isPending ? (
+          <div className="profile-card-skeleton" />
+        ) : hiddenQuery.isError ? (
+          <div className="profile-empty"><strong>Couldn’t load hidden items</strong><span>{hiddenQuery.error.message}</span></div>
+        ) : hiddenQuery.data.hidden.length === 0 ? (
+          <div className="profile-empty"><strong>Nothing is hidden</strong><span>Hidden posts and profiles appear here.</span></div>
+        ) : (
+          <ul className="moderation-list">
+            {hiddenQuery.data.hidden.map((item: HiddenItem) => {
+              const isPost = item.target_type === 'post';
+              const unhideAction: ModerationAction = isPost ? 'unhide_post' : 'unhide_profile';
+              return (
+                <li key={`${item.target_type}:${item.target_ref}`} className="moderation-item">
+                  <div className="moderation-item-head">
+                    <strong>{isPost ? 'Hidden post' : 'Hidden profile'}</strong>
+                    <span className="eyebrow">{new Date(item.created_at * 1000).toLocaleString()}</span>
+                  </div>
+                  <p className="moderation-target">{item.target_ref}</p>
+                  {item.reason && <p className="moderation-details">{item.reason}</p>}
+                  <div className="moderation-actions">
+                    <Button variant="outline" disabled={act.isPending} onClick={() => act.mutate({ action: unhideAction, targetRef: item.target_ref })}>Unhide</Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
         <section className="profile-hero guidelines-hero moderation-section">
           <span className="eyebrow">CREATOR APPLICATIONS</span>
           <h2>Pending creators</h2>

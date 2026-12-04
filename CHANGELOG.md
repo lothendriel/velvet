@@ -11,6 +11,9 @@ Dates are when the change landed in git.
 - **Header cleanup.** The profile name chip was removed and mobile header overflow was fixed.
 - **Browser extension login** was removed from the account menu. It remains available in the login flow.
 
+### Added
+- **Hidden items list.** `/moderation` shows every hidden post and profile, including ones whose reports were already closed, with an Unhide button. Backed by a new moderator-only `GET /api/moderation/hidden`. The Worker needs redeploying for this to appear.
+
 ### Fixed
 - **Opt out now removes creator approval.** Opting out used to publish only the Nostr list, so the creator layout and the "Opt out" callout stayed on, and the opt-in callout came back. A new `POST /api/creators/withdraw` endpoint removes the approval first, then the profile list is updated. The Worker needs redeploying for this to take effect.
 

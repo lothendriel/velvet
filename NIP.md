@@ -93,4 +93,5 @@ A Nostr creator list (`velvet-adult-creators`) is a self-declaration. Velvet sho
 - `GET /api/moderation/applications` and `POST /api/moderation/applications`: moderators list pending applications and approve or reject them. Each decision is written to the audit log.
 - `GET /api/moderation/approved`: moderators list approved creators, for revoking.
 - Revoking uses `POST /api/moderation/applications` with `decision: "revoked"`. The account is stored as `rejected` with the note "Approval revoked" and logged as a rejection.
+- `GET /api/moderation/hidden`: moderators list every hidden post and profile, with who hid it, the reason, and when. Used by the "Hidden items" section on `/moderation` to restore items whose reports were already closed.
 - `POST /api/creators/withdraw`: the signed-in creator opts out of their own approval. The account is stored as `rejected` with the note "Withdrawn by creator" and logged as a rejection. Opting out on a profile calls this first, then publishes the relay list.

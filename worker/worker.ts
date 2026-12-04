@@ -278,6 +278,14 @@ async function decideApplication(request: Request, env: Env, origin: string, url
   return json({ ok: true }, 200, origin);
 }
 
+/** Moderator: every hidden post and profile, most recent first, so hides can be reversed. */
+async function hiddenQueue(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
+  const moderator = await authenticate(request, url);
+  if (!moderators(env).has(moderator)) return json({ error: 'Moderators only.' }, 403, origin);
+  const rows = await env.DB.prepare('SELECT target_ref, target_type, hidden_by, reason, created_at FROM hidden ORDER BY created_at DESC LIMIT 500').all();
+  return json({ hidden: rows.results }, 200, origin);
+}
+
 /** Moderator: approved creators, most recently approved first, so approvals can be revoked. */
 async function approvedQueue(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
   const moderator = await authenticate(request, url);
@@ -338,6 +346,7 @@ export default {
       if (url.pathname === '/api/moderation/applications' && request.method === 'GET') return await applicationQueue(request, env, origin, url);
       if (url.pathname === '/api/moderation/applications' && request.method === 'POST') return await decideApplication(request, env, origin, url);
       if (url.pathname === '/api/moderation/approved' && request.method === 'GET') return await approvedQueue(request, env, origin, url);
+      if (url.pathname === '/api/moderation/hidden' && request.method === 'GET') return await hiddenQueue(request, env, origin, url);
       return json({ error: 'Not found.' }, 404, origin);
     } catch (error) {
       // A thrown Response is an intentional error (auth, validation).
