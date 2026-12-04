@@ -20,7 +20,9 @@ export function MessagesPage() {
   const [params, setParams] = useSearchParams();
   const selected = params.get('with') ?? undefined;
 
-  const threads = inbox.data ?? [];
+  const threads = inbox.data?.threads ?? [];
+  // Messages whose payment check could not finish. They are hidden until a later refresh can verify them.
+  const unverified = inbox.data?.unverified ?? 0;
   const active = useMemo(() => threads.find((thread) => thread.peer === selected) ?? threads[0], [threads, selected]);
 
   if (!user) {
@@ -40,6 +42,11 @@ export function MessagesPage() {
           <p>Paid messages from fans appear here. Reply to start a conversation.</p>
         </header>
 
+        {unverified > 0 && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {unverified} {unverified === 1 ? 'message is' : 'messages are'} hidden while Velvet checks {unverified === 1 ? 'its' : 'their'} payment with the creator's Lightning service. This clears on refresh.
+          </p>
+        )}
         {inbox.isPending ? (
           <div className="profile-card-skeleton" />
         ) : threads.length === 0 ? (

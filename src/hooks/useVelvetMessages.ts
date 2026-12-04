@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNostr } from '@nostrify/react';
+import type { NostrEvent } from '@nostrify/nostrify';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useNostrPublish } from '@/hooks/useNostrPublish';
 import { decodeBolt11, invoiceCommitsTo } from '@/lib/bolt11';
@@ -61,10 +62,10 @@ async function verifyMessages(
   rumors: ChatRumor[],
   signal: AbortSignal,
   now: number,
-): Promise<ChatRumor[]> {
+): Promise<{ visible: ChatRumor[]; unverified: number }> {
   const events = await nostr.query([{ kinds: [VELVET_MESSAGE_PRICE_KIND], authors: [me], '#d': [VELVET_MESSAGE_PRICE_D], limit: 1 }], { signal });
   const priceSats = parseMessagePrice(events[0], me);
-  if (!priceSats) return rumors;
+  if (!priceSats) return { visible: rumors, unverified: 0 };
 
   // Group the fan messages per fan. Creator replies are always kept and never count.
   const fanMessages = new Map<string, ChatRumor[]>();
@@ -75,26 +76,32 @@ async function verifyMessages(
 
   // Each fan's blocks come from the proofs in their own messages, not from relay receipts.
   // A block counts once, keyed by its payment hash, and only when its proof checks out.
+  // A message whose check could not complete is not shown, and is counted so the inbox can say so.
   const allowed = new Set<string>();
+  let unverified = 0;
   const blockChecker = await makeBlockChecker(nostr, me, priceSats, signal);
   for (const messages of fanMessages.values()) {
     const blocks: PaidBlock[] = [];
     const seen = new Set<string>();
     for (const rumor of messages) {
-      const block = await blockChecker(rumor);
-      if (!block || seen.has(block.key)) continue;
-      seen.add(block.key);
-      blocks.push({ id: block.key, startedAt: block.startedAt });
+      const result = await blockChecker.check(rumor);
+      if (result === 'unknown') unverified++;
+      if (typeof result === 'string' || seen.has(result.key)) continue;
+      seen.add(result.key);
+      blocks.push({ id: result.key, startedAt: result.startedAt });
     }
-    const result = allocateMessages(
+    const allocation = allocateMessages(
       messages.map((rumor) => ({ id: rumor.id, createdAt: rumor.created_at })),
       blocks,
       now,
     );
-    for (const id of result.allowed) allowed.add(id);
+    for (const id of allocation.allowed) allowed.add(id);
   }
 
-  return rumors.filter((rumor) => rumor.pubkey === me || allowed.has(rumor.id));
+  return {
+    visible: rumors.filter((rumor) => rumor.pubkey === me || allowed.has(rumor.id)),
+    unverified,
+  };
 }
 
 /**
@@ -107,7 +114,7 @@ async function makeBlockChecker(
   creator: string,
   priceSats: number,
   signal: AbortSignal,
-): Promise<(rumor: ChatRumor) => Promise<{ key: string; startedAt: number } | undefined>> {
+): Promise<BlockChecker> {
   let metadata: string | undefined;
   let callback: string | undefined;
   try {
@@ -116,34 +123,92 @@ async function makeBlockChecker(
     metadata = params.metadata;
     callback = params.callback;
   } catch {
-    metadata = undefined;
+    // The creator's Lightning details could not be read right now. That is unknown, not unpaid.
+    return { check: async () => 'unknown' };
   }
   // Settled results are cached per payment hash for this session, so each invoice is checked once.
-  const settledCache = new Map<string, Promise<boolean>>();
-  return async (rumor) => {
-    if (!metadata || !callback) return undefined;
-    const proof = blockFromProof(rumor, { priceSats }, decodeBolt11);
-    if (!proof) return undefined;
-    // A malformed invoice must reject this one message, not abort the whole inbox.
-    try {
-      const decoded = decodeBolt11(rumor.tags.find(([n]) => n === VELVET_INVOICE_TAG)?.[1] ?? '');
-      // The invoice must be bound to this creator's Lightning address metadata.
-      if (!decoded.descriptionHash || !invoiceCommitsTo(decoded, [metadata])) return undefined;
-    } catch {
-      return undefined;
-    }
-    // The payment must be settled according to the creator's own Lightning service. The verify URL
-    // comes from the fan, so it is only used when it is pinned to the creator's LNURL host.
-    const verifyUrl = pinnedVerifyUrl(rumor.tags.find(([n]) => n === VELVET_VERIFY_TAG)?.[1], callback);
-    if (!verifyUrl) return undefined;
-    let settled = settledCache.get(proof.key);
-    if (!settled) {
-      settled = invoiceSettled(verifyUrl);
-      settledCache.set(proof.key, settled);
-    }
-    if (!(await settled)) return undefined;
-    return proof;
+  // A failed settlement check is not cached, so a later refresh retries it.
+  const settledCache = new Map<string, Promise<boolean | 'unknown'>>();
+  return {
+    check: async (rumor) => {
+      const proof = blockFromProof(rumor, { priceSats }, decodeBolt11);
+      if (!proof) return 'rejected';
+      // A malformed invoice must reject this one message, not abort the whole inbox.
+      try {
+        const decoded = decodeBolt11(rumor.tags.find(([n]) => n === VELVET_INVOICE_TAG)?.[1] ?? '');
+        // The invoice must be bound to this creator's Lightning address metadata.
+        if (!decoded.descriptionHash || !invoiceCommitsTo(decoded, [metadata])) return 'rejected';
+      } catch {
+        return 'rejected';
+      }
+      // The payment must be settled according to the creator's own Lightning service. The verify URL
+      // comes from the fan, so it is only used when it is pinned to the creator's LNURL host.
+      const verifyUrl = pinnedVerifyUrl(rumor.tags.find(([n]) => n === VELVET_VERIFY_TAG)?.[1], callback);
+      if (!verifyUrl) return 'rejected';
+      let settled = settledCache.get(proof.key);
+      if (!settled) {
+        settled = settlementState(verifyUrl);
+        settledCache.set(proof.key, settled);
+      }
+      const state = await settled;
+      if (state === 'unknown') settledCache.delete(proof.key);
+      if (state !== true) return state === 'unknown' ? 'unknown' : 'rejected';
+      return proof;
+    },
   };
+}
+
+/** Gift wraps per page when paging through the relay. */
+const WRAP_PAGE = 200;
+/** Most pages read in one refresh, so a relay that keeps returning data cannot stall the page. */
+const WRAP_MAX_PAGES = 10;
+
+/**
+ * Read every gift wrap addressed to a pubkey, one page at a time, newest first. Wrap timestamps are
+ * randomized into the past (NIP-59), so the newest page is not the newest messages. Paging walks back
+ * until a page comes back short. The page cap bounds the work.
+ */
+async function queryAllWraps(
+  nostr: ReturnType<typeof useNostr>['nostr'],
+  pubkey: string,
+  signal: AbortSignal,
+): Promise<NostrEvent[]> {
+  const seen = new Map<string, NostrEvent>();
+  let until: number | undefined;
+  for (let page = 0; page < WRAP_MAX_PAGES; page++) {
+    const batch = await nostr.query([{ kinds: [1059], '#p': [pubkey], limit: WRAP_PAGE, ...(until !== undefined ? { until } : {}) }], { signal });
+    for (const wrap of batch) seen.set(wrap.id, wrap);
+    if (batch.length < WRAP_PAGE) break;
+    // `until` is inclusive. Step below the oldest timestamp in this page, so the next page starts
+    // strictly older and no wrap is read twice or skipped at a page boundary.
+    const oldest = Math.min(...batch.map((wrap) => wrap.created_at));
+    if (until !== undefined && oldest >= until) break;
+    until = oldest - 1;
+  }
+  return [...seen.values()];
+}
+
+/** Result of checking one message's proof: a paid block, not paid, or a check that could not complete. */
+type BlockResult = { key: string; startedAt: number } | 'rejected' | 'unknown';
+
+interface BlockChecker {
+  check(rumor: ChatRumor): Promise<BlockResult>;
+}
+
+/**
+ * Ask the Lightning service whether an invoice is settled, with three outcomes. A reply that says
+ * "not settled" is 'rejected'. A network or server failure is 'unknown', so it never looks like an
+ * unpaid message.
+ */
+async function settlementState(verifyUrl: string): Promise<boolean | 'unknown'> {
+  try {
+    const res = await fetch(verifyUrl, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return 'unknown';
+    const body = (await res.json()) as { settled?: unknown };
+    return body.settled === true;
+  } catch {
+    return 'unknown';
+  }
 }
 
 /** Storage key for the last known block state of one fan with one creator at one price. */
@@ -218,7 +283,7 @@ export function useFanBlock(creatorPubkey: string, fanPubkey: string, priceSats:
       if (!priceSats || !user?.signer.nip44) return undefined;
 
       // The fan's own sent messages: wrapped to themselves, so they are in their inbox.
-      const wraps = await nostr.query([{ kinds: [1059], '#p': [fanPubkey], limit: 500 }], { signal });
+      const wraps = await queryAllWraps(nostr, fanPubkey, signal);
       const sent: ChatRumor[] = [];
       for (const wrap of wraps) {
         const rumor = await unwrapMessage(user.signer, wrap);
@@ -229,9 +294,11 @@ export function useFanBlock(creatorPubkey: string, fanPubkey: string, priceSats:
       const checker = await makeBlockChecker(nostr, creatorPubkey, priceSats, signal);
       const blocks: PaidBlock[] = [];
       const seen = new Set<string>();
+      let unknown = 0;
       for (const rumor of sent) {
-        const block = await checker(rumor);
-        if (!block || seen.has(block.key)) continue;
+        const block = await checker.check(rumor);
+        if (block === 'unknown') unknown++;
+        if (typeof block === 'string' || seen.has(block.key)) continue;
         seen.add(block.key);
         blocks.push({ id: block.key, startedAt: block.startedAt });
       }
@@ -240,7 +307,9 @@ export function useFanBlock(creatorPubkey: string, fanPubkey: string, priceSats:
         blocks,
         Math.floor(Date.now() / 1000),
       );
-      writeCachedBlock(creatorPubkey, fanPubkey, priceSats, result);
+      // If any block could not be checked, keep the last known state instead of overwriting it with a guess.
+      // Otherwise a brief outage would show a paid fan as having no block.
+      if (unknown === 0) writeCachedBlock(creatorPubkey, fanPubkey, priceSats, result);
       return result;
     },
     enabled: Boolean(creatorPubkey && fanPubkey && priceSats && user?.signer.nip44),
@@ -263,27 +332,28 @@ export function useVelvetInbox() {
   const { user } = useCurrentUser();
   return useQuery({
     queryKey: ['velvet-inbox', user?.pubkey ?? ''],
-    queryFn: async ({ signal }): Promise<Thread[]> => {
-      if (!user?.signer.nip44) return [];
-      // Gift wraps addressed to the user: incoming messages.
-      const incoming = await nostr.query([{ kinds: [1059], '#p': [user.pubkey], limit: 200 }], { signal });
+    queryFn: async ({ signal }): Promise<{ threads: Thread[]; unverified: number }> => {
+      if (!user?.signer.nip44) return { threads: [], unverified: 0 };
+      // Gift wraps addressed to the user: incoming messages. Paged, so a busy inbox is not cut off.
       // Our own copies of sent messages are wrapped to ourselves, so they also carry our pubkey in #p.
+      const incoming = await queryAllWraps(nostr, user.pubkey, signal);
       const rumors: ChatRumor[] = [];
       for (const wrap of incoming) {
         const rumor = await unwrapMessage(user.signer, wrap);
         if (rumor) rumors.push(rumor);
       }
-      const verified = await verifyMessages(nostr, user.pubkey, rumors, signal, Math.floor(Date.now() / 1000));
+      const { visible: verified, unverified } = await verifyMessages(nostr, user.pubkey, rumors, signal, Math.floor(Date.now() / 1000));
 
       const byPeer = new Map<string, ChatRumor[]>();
       for (const rumor of verified) {
         const peer = otherParty(rumor, user.pubkey);
         byPeer.set(peer, [...(byPeer.get(peer) ?? []), rumor]);
       }
-      return Array.from(byPeer, ([peer, messages]) => ({
+      const threads = Array.from(byPeer, ([peer, messages]) => ({
         peer,
         messages: messages.sort((a, b) => a.created_at - b.created_at),
       })).sort((a, b) => (b.messages.at(-1)?.created_at ?? 0) - (a.messages.at(-1)?.created_at ?? 0));
+      return { threads, unverified };
     },
     enabled: Boolean(user),
     staleTime: 15_000,
