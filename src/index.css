@@ -690,3 +690,15 @@
 }
 @keyframes velvet-led-pulse { 0%,100% { opacity:0.35; } 50% { opacity:1; } }
 .velvet-relay-led-provisional .velvet-relay-led-dot { opacity:0.6; }
+
+/* Moderation */
+.moderation-list { list-style:none; margin:14px 0 0; padding:0; display:flex; flex-direction:column; gap:12px; }
+.moderation-item { padding:16px; border:1px solid var(--border); border-radius:11px; background:var(--card); display:flex; flex-direction:column; gap:8px; }
+.moderation-item-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.moderation-item-head strong { color:var(--foreground); font-size:13px; }
+.moderation-target { margin:0; color:var(--muted-foreground); font-size:11px; overflow-wrap:anywhere; font-family:ui-monospace,monospace; }
+.moderation-details { margin:0; color:var(--foreground); font-size:12px; line-height:1.6; }
+.moderation-actions { display:flex; gap:8px; flex-wrap:wrap; }
+.velvet-report-reasons { display:flex; flex-direction:column; gap:8px; border:0; padding:0; margin:0; }
+.velvet-report-reasons legend { font-size:12px; font-weight:600; color:var(--foreground); margin-bottom:6px; }
+.velvet-report-option { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--foreground); cursor:pointer; }

@@ -73,3 +73,12 @@ Creators choose their media servers with the standard BUD-03 user server list, k
 - Replaceable event with empty `content`, and one `server` tag per server, most trusted first. Each server is an `https://` base URL.
 - Uploads go to the first server in the list. The app's default servers are used only when the creator has no list.
 - Velvet shows a warning on upload that some servers prohibit adult content and any server can remove files.
+
+## Moderation API (not Nostr)
+
+Velvet moderation runs on its own API (`worker/worker.ts`), not on Nostr relays.
+
+- **Auth:** write requests carry a NIP-98 HTTP auth event (kind `27235`, `u` and `method` tags) in the `Authorization: Nostr <base64>` header. The Worker checks the signature, method, URL, and a 60-second freshness window.
+- **Reports** (`POST /api/reports`): any signed-in user. Fields: `targetType` (`post` or `profile`), `targetRef` (post address or pubkey), `reason`, and optional `details`. One open report per reporter and target.
+- **Queue, actions, hidden list:** moderators only (`MODERATOR_PUBKEYS` in `wrangler.jsonc`). `GET /api/hidden` is public and lists hidden posts and profiles.
+- Hiding does not delete Nostr events. It only changes what Velvet shows.

@@ -1,0 +1,234 @@
+/**
+ * Velvet moderation API (Cloudflare Worker + D1).
+ *
+ * Every write is authenticated with a NIP-98 HTTP auth event (kind 27235) signed by
+ * the user's Nostr key. The signature, the URL, the method, and the timestamp are
+ * all checked here, so the caller's pubkey is trusted. Moderator access is a
+ * list of pubkeys set in wrangler.jsonc (MODERATOR_PUBKEYS).
+ */
+import { schnorr } from '@noble/curves/secp256k1.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
+
+interface Env {
+  DB: D1Database;
+  /** Comma-separated hex pubkeys allowed to moderate. */
+  MODERATOR_PUBKEYS: string;
+  /** Allowed browser origin for CORS, e.g. https://velvet.example. Use * only for testing. */
+  ALLOWED_ORIGIN?: string;
+}
+
+interface NostrEvent {
+  id: string;
+  pubkey: string;
+  created_at: number;
+  kind: number;
+  tags: string[][];
+  content: string;
+  sig: string;
+}
+
+const REPORT_REASONS = ['minors', 'non_consensual', 'illegal', 'harassment', 'spam', 'impersonation', 'other'] as const;
+const ACTIONS = ['hide_post', 'unhide_post', 'hide_profile', 'unhide_profile', 'dismiss_report'] as const;
+/** Auth events must be fresh. This limits replay. */
+const AUTH_WINDOW_SECONDS = 60;
+const MAX_BODY_BYTES = 8_000;
+const HEX64 = /^[0-9a-f]{64}$/;
+const POST_ADDRESS = /^35421:([0-9a-f]{64}):.+$/;
+
+function json(data: unknown, status = 200, origin = '*'): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'access-control-allow-origin': origin,
+      'access-control-allow-headers': 'authorization, content-type',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'cache-control': 'no-store',
+    },
+  });
+}
+
+/** Only the configured site origin may call the API from a browser. */
+function corsOrigin(request: Request, env: Env): string {
+  const allowed = env.ALLOWED_ORIGIN ?? '*';
+  if (allowed === '*') return '*';
+  return request.headers.get('origin') === allowed ? allowed : 'null';
+}
+
+/** Verify a NostrEvent id and signature. */
+function verifyEvent(event: NostrEvent): boolean {
+  if (!HEX64.test(event.pubkey) || !/^[0-9a-f]{128}$/.test(event.sig)) return false;
+  const serialized = JSON.stringify([0, event.pubkey, event.created_at, event.kind, event.tags, event.content]);
+  const id = bytesToHex(sha256(new TextEncoder().encode(serialized)));
+  if (id !== event.id) return false;
+  try {
+    return schnorr.verify(hexToBytes(event.sig), hexToBytes(event.id), hexToBytes(event.pubkey));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Authenticate a request with a NIP-98 Authorization header
+ * (`Nostr <base64 event>`). Returns the pubkey, or throws a 401 response.
+ */
+async function authenticate(request: Request, url: URL): Promise<string> {
+  const header = request.headers.get('authorization') ?? '';
+  if (!header.startsWith('Nostr ')) throw json({ error: 'Sign in to continue.' }, 401);
+  let event: NostrEvent;
+  try {
+    event = JSON.parse(atob(header.slice(6).trim())) as NostrEvent;
+  } catch {
+    throw json({ error: 'Invalid authorization.' }, 401);
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const tag = (name: string) => event.tags?.find(([n]) => n === name)?.[1];
+  const fresh = Math.abs(now - event.created_at) <= AUTH_WINDOW_SECONDS;
+  const matches = event.kind === 27235
+    && tag('method') === request.method
+    && tag('u') === url.toString();
+  if (!fresh || !matches || !verifyEvent(event)) throw json({ error: 'Authorization failed. Sign in again.' }, 401);
+  return event.pubkey;
+}
+
+function moderators(env: Env): Set<string> {
+  return new Set((env.MODERATOR_PUBKEYS ?? '').split(',').map((value) => value.trim().toLowerCase()).filter((value) => HEX64.test(value)));
+}
+
+function randomId(): string {
+  return bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+}
+
+async function readJson(request: Request): Promise<Record<string, unknown>> {
+  const text = await request.text();
+  if (text.length > MAX_BODY_BYTES) throw json({ error: 'Request is too large.' }, 413);
+  try {
+    const data: unknown = JSON.parse(text);
+    if (typeof data !== 'object' || data === null || Array.isArray(data)) throw new Error('not an object');
+    return data as Record<string, unknown>;
+  } catch {
+    throw json({ error: 'Invalid request body.' }, 400);
+  }
+}
+
+/** Anyone signed in can file a report. */
+async function createReport(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
+  const reporter = await authenticate(request, url);
+  const body = await readJson(request);
+  const targetType = body.targetType;
+  const targetRef = typeof body.targetRef === 'string' ? body.targetRef : '';
+  const reason = body.reason;
+  const details = typeof body.details === 'string' ? body.details.trim().slice(0, 1000) : '';
+  if (targetType !== 'post' && targetType !== 'profile') return json({ error: 'Choose what to report.' }, 400, origin);
+  if (typeof reason !== 'string' || !(REPORT_REASONS as readonly string[]).includes(reason)) return json({ error: 'Choose a reason.' }, 400, origin);
+
+  let targetPubkey: string;
+  if (targetType === 'post') {
+    const match = POST_ADDRESS.exec(targetRef);
+    if (!match) return json({ error: 'Invalid post.' }, 400, origin);
+    targetPubkey = match[1];
+  } else {
+    if (!HEX64.test(targetRef)) return json({ error: 'Invalid profile.' }, 400, origin);
+    targetPubkey = targetRef;
+  }
+  if (reporter === targetPubkey) return json({ error: 'You cannot report your own content.' }, 400, origin);
+
+  // One open report per reporter and target, so one person cannot flood the queue.
+  const existing = await env.DB.prepare('SELECT id FROM reports WHERE reporter = ? AND target_ref = ? AND status = ?')
+    .bind(reporter, targetRef, 'open').first();
+  if (existing) return json({ ok: true, duplicate: true }, 200, origin);
+
+  await env.DB.prepare('INSERT INTO reports (id, reporter, target_type, target_pubkey, target_ref, reason, details, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(randomId(), reporter, targetType, targetPubkey, targetRef, reason, details, 'open', Math.floor(Date.now() / 1000))
+    .run();
+  return json({ ok: true }, 201, origin);
+}
+
+/** Moderator: list open reports, newest first. */
+async function reportQueue(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
+  const moderator = await authenticate(request, url);
+  if (!moderators(env).has(moderator)) return json({ error: 'Moderators only.' }, 403, origin);
+  const rows = await env.DB.prepare('SELECT id, reporter, target_type, target_pubkey, target_ref, reason, details, status, created_at FROM reports WHERE status = ? ORDER BY created_at DESC LIMIT 200')
+    .bind('open').all();
+  return json({ reports: rows.results }, 200, origin);
+}
+
+/** Moderator: hide or unhide a post or profile, and close related reports. */
+async function moderate(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
+  const moderator = await authenticate(request, url);
+  if (!moderators(env).has(moderator)) return json({ error: 'Moderators only.' }, 403, origin);
+  const body = await readJson(request);
+  const action = body.action;
+  const targetRef = typeof body.targetRef === 'string' ? body.targetRef : '';
+  const reportId = typeof body.reportId === 'string' ? body.reportId : null;
+  const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) : '';
+  if (typeof action !== 'string' || !(ACTIONS as readonly string[]).includes(action)) return json({ error: 'Unknown action.' }, 400, origin);
+
+  const isPostAction = action.endsWith('_post');
+  const isDismiss = action === 'dismiss_report';
+  if (isDismiss) {
+    if (!reportId) return json({ error: 'Choose a report.' }, 400, origin);
+  } else if (isPostAction ? !POST_ADDRESS.test(targetRef) : !HEX64.test(targetRef)) {
+    return json({ error: 'Invalid target.' }, 400, origin);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const statements: D1PreparedStatement[] = [];
+  statements.push(env.DB.prepare('INSERT INTO actions (id, moderator, action, target_ref, report_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(randomId(), moderator, action, isDismiss ? (targetRef || '') : targetRef, reportId, note, now));
+
+  if (action === 'hide_post' || action === 'hide_profile') {
+    statements.push(env.DB.prepare('INSERT INTO hidden (target_ref, target_type, hidden_by, reason, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(target_ref) DO UPDATE SET hidden_by = excluded.hidden_by, reason = excluded.reason, created_at = excluded.created_at')
+      .bind(targetRef, isPostAction ? 'post' : 'profile', moderator, note, now));
+  } else if (action === 'unhide_post' || action === 'unhide_profile') {
+    statements.push(env.DB.prepare('DELETE FROM hidden WHERE target_ref = ?').bind(targetRef));
+  }
+
+  if (reportId) {
+    statements.push(env.DB.prepare('UPDATE reports SET status = ? WHERE id = ? AND status = ?')
+      .bind(isDismiss ? 'dismissed' : 'actioned', reportId, 'open'));
+  }
+  // Closing every open report for the same target when a post or profile is hidden.
+  if (action === 'hide_post' || action === 'hide_profile') {
+    statements.push(env.DB.prepare('UPDATE reports SET status = ? WHERE target_ref = ? AND status = ?').bind('actioned', targetRef, 'open'));
+  }
+
+  await env.DB.batch(statements);
+  return json({ ok: true }, 200, origin);
+}
+
+/** Public: what Velvet should hide. Cached briefly at the edge. */
+async function hiddenList(env: Env, origin: string): Promise<Response> {
+  const rows = await env.DB.prepare('SELECT target_ref, target_type FROM hidden').all<{ target_ref: string; target_type: string }>();
+  const posts = rows.results.filter((row) => row.target_type === 'post').map((row) => row.target_ref);
+  const profiles = rows.results.filter((row) => row.target_type === 'profile').map((row) => row.target_ref);
+  return new Response(JSON.stringify({ posts, profiles }), {
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'access-control-allow-origin': origin,
+      'cache-control': 'public, max-age=60',
+    },
+  });
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const origin = corsOrigin(request, env);
+    if (request.method === 'OPTIONS') return json({}, 204, origin);
+
+    try {
+      if (url.pathname === '/api/reports' && request.method === 'POST') return await createReport(request, env, origin, url);
+      if (url.pathname === '/api/moderation/queue' && request.method === 'GET') return await reportQueue(request, env, origin, url);
+      if (url.pathname === '/api/moderation/actions' && request.method === 'POST') return await moderate(request, env, origin, url);
+      if (url.pathname === '/api/hidden' && request.method === 'GET') return await hiddenList(env, origin);
+      return json({ error: 'Not found.' }, 404, origin);
+    } catch (error) {
+      // A thrown Response is an intentional error (auth, validation).
+      if (error instanceof Response) return error;
+      console.error(error);
+      return json({ error: 'Something went wrong. Try again.' }, 500, origin);
+    }
+  },
+};

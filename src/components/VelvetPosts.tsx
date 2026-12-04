@@ -45,6 +45,8 @@ import {
 import { VELVET_GRANT_KIND } from '@/lib/velvetUnlock';
 import { keyFromBase64 } from '@/lib/velvetCrypto';
 import { UnlockButton, useGrantIssuer } from '@/components/VelvetUnlock';
+import { ReportButton } from '@/components/ReportButton';
+import { useVelvetHidden } from '@/hooks/useVelvetHidden';
 
 const MAX_BODY = 5000;
 
@@ -350,6 +352,7 @@ export function VelvetPostCard({ post, showAuthor = false }: { post: VelvetPost;
       )}
       {post.access === 'locked' && !unlocked && !isAuthor && <UnlockButton post={post} />}
       {isAuthor && post.section !== 'posts' && <div className="velvet-post-actions"><div className="velvet-action-row"><RemoveMediaButton post={post} /></div></div>}
+      {!isAuthor && user && <div className="velvet-post-actions"><div className="velvet-action-row"><ReportButton targetType="post" targetRef={post.address} /></div></div>}
       <PostActions post={post} />
     </article>
   );
@@ -582,7 +585,8 @@ export function VelvetPostsSection({ pubkey, displayName, canPost, section = 'po
   // Only runs for the owner's own published creator profile.
   useGrantIssuer(isAuthor && canPost ? pubkey : undefined, ownLockedPosts);
 
-  const posts = allPosts.filter((post) => post.section === section);
+  const hidden = useVelvetHidden();
+  const posts = allPosts.filter((post) => post.section === section && !hidden.data?.posts.has(post.address) && !hidden.data?.profiles.has(pubkey));
   const copy = SECTION_COPY[section];
   const heading = section === 'posts' ? { eyebrow: 'POSTS', title: `From ${displayName}` }
     : section === 'photos' ? { eyebrow: 'IMAGE GALLERY', title: 'Photos' }

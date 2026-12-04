@@ -6,10 +6,14 @@
   "scripts": {
     "dev": "npm i --silent && vite",
     "build": "npm i --silent && vite build -l error && cp dist/index.html dist/404.html && echo 'Project built successfully!'",
-    "test": "npm i --silent && tsc --noEmit && eslint --cache && vitest run --reporter=dot --silent && vite build -l error && cp dist/index.html dist/404.html && echo 'All tests passed!'"
+    "test": "npm i --silent && tsc --noEmit && eslint --cache && vitest run --reporter=dot --silent && vite build -l error && cp dist/index.html dist/404.html && echo 'All tests passed!'",
+    "worker:typecheck": "tsc -p worker/tsconfig.json",
+    "db:setup": "wrangler d1 execute velvet-moderation --remote --file=worker/schema.sql",
+    "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
     "@getalby/sdk": "^9.0.0",
+    "@noble/curves": "^2.0.1",
     "@noble/hashes": "^2.4.0",
     "@nostrify/nostrify": "^0.55.1",
     "@nostrify/react": "^0.6.8",
@@ -40,6 +44,7 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261202.1",
     "@eslint/js": "^10.0.1",
     "@html-eslint/eslint-plugin": "^0.59.0",
     "@html-eslint/parser": "^0.59.0",
@@ -61,6 +66,7 @@
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.59.0",
     "vite": "^8.0.10",
-    "vitest": "^4.1.5"
+    "vitest": "^4.1.5",
+    "wrangler": "^4.171.0"
   }
 }

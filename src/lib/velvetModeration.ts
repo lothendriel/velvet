@@ -1,0 +1,79 @@
+import type { NostrEvent, NostrSigner } from '@nostrify/nostrify';
+
+/**
+ * Base URL of the moderation API (the Cloudflare Worker). Leave empty to use the
+ * same origin as the site, which is how the Worker is deployed with the app.
+ */
+export const MODERATION_API = (import.meta.env.VITE_MODERATION_API as string | undefined)?.replace(/\/$/, '') ?? '';
+
+export const REPORT_REASON_LABELS: Record<ReportReason, string> = {
+  minors: 'Involves minors',
+  non_consensual: 'Non-consensual content',
+  illegal: 'Illegal content',
+  harassment: 'Harassment or threats',
+  spam: 'Spam or scam',
+  impersonation: 'Impersonation',
+  other: 'Something else',
+};
+
+export type ReportReason = 'minors' | 'non_consensual' | 'illegal' | 'harassment' | 'spam' | 'impersonation' | 'other';
+
+export interface ModerationReport {
+  id: string;
+  reporter: string;
+  target_type: 'post' | 'profile';
+  target_pubkey: string;
+  target_ref: string;
+  reason: ReportReason;
+  details: string;
+  status: 'open' | 'actioned' | 'dismissed';
+  created_at: number;
+}
+
+/**
+ * Build a NIP-98 HTTP auth header for a request. The signer signs an event that
+ * names the method and full URL. The Worker checks that event before it trusts
+ * the request.
+ */
+export async function authHeader(signer: NostrSigner, method: string, url: string): Promise<string> {
+  const event = await signer.signEvent({
+    kind: 27235,
+    content: '',
+    tags: [['u', url], ['method', method]],
+    created_at: Math.floor(Date.now() / 1000),
+  } as Omit<NostrEvent, 'id' | 'pubkey' | 'sig'>);
+  return `Nostr ${btoa(JSON.stringify(event))}`;
+}
+
+async function request<T>(signer: NostrSigner | undefined, method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  const url = `${MODERATION_API}${path}`;
+  const headers: Record<string, string> = {};
+  if (signer) headers.authorization = await authHeader(signer, method, url);
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  const response = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const data: unknown = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = typeof data === 'object' && data !== null && 'error' in data && typeof data.error === 'string' ? data.error : 'Request failed. Try again.';
+    throw new Error(message);
+  }
+  return data as T;
+}
+
+/** Public list of hidden posts and profiles. Velvet filters these out of its feeds. */
+export function fetchHidden(): Promise<{ posts: string[]; profiles: string[] }> {
+  return request(undefined, 'GET', '/api/hidden');
+}
+
+export function submitReport(signer: NostrSigner, input: { targetType: 'post' | 'profile'; targetRef: string; reason: ReportReason; details: string }) {
+  return request<{ ok: boolean; duplicate?: boolean }>(signer, 'POST', '/api/reports', input);
+}
+
+export function fetchReportQueue(signer: NostrSigner): Promise<{ reports: ModerationReport[] }> {
+  return request(signer, 'GET', '/api/moderation/queue');
+}
+
+export type ModerationAction = 'hide_post' | 'unhide_post' | 'hide_profile' | 'unhide_profile' | 'dismiss_report';
+
+export function takeModerationAction(signer: NostrSigner, input: { action: ModerationAction; targetRef?: string; reportId?: string; note?: string }) {
+  return request<{ ok: boolean }>(signer, 'POST', '/api/moderation/actions', input);
+}

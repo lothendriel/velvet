@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { LoginArea } from '@/components/auth/LoginArea';
 import { useVelvetFeed, VelvetPostCard } from '@/components/VelvetPosts';
+import { useVelvetHidden } from '@/hooks/useVelvetHidden';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import type { VelvetPost } from '@/lib/velvetPosts';
 import { nip19 } from 'nostr-tools';
@@ -58,7 +59,9 @@ const Index = () => {
   const isCreatorUser = Boolean(user && ownCreatorQuery.data?.kind === 30000 && ownCreatorQuery.data.pubkey === user.pubkey && ownCreatorQuery.data.tags.some(([name, value]) => name === 'd' && value === 'velvet-adult-creators') && ownCreatorQuery.data.tags.some(([name, value]) => name === 'p' && value === user.pubkey));
 
   // useVelvetFeed already keeps only validated kind 35421 Velvet posts. Search filters on title and text.
+  const hidden = useVelvetHidden();
   const posts: VelvetPost[] = (feed.data ?? [])
+    .filter((post) => !hidden.data?.posts.has(post.address) && !hidden.data?.profiles.has(post.event.pubkey))
     .filter((post) => !search || `${post.title} ${post.body ?? ''}`.toLowerCase().includes(search.toLowerCase()))
     .slice(0, 30);
 
