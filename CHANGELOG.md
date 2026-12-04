@@ -12,6 +12,7 @@ Dates are when the change landed in git.
 - **Browser extension login** was removed from the account menu. It remains available in the login flow.
 
 ### Added
+- **Unlock payment feedback.** After a fan starts an unlock, the app waits up to 3 minutes for a matching receipt. If a receipt arrives for a different amount, the fan sees what they actually paid and the exact price. If nothing matching arrives, the fan sees a "payment not detected" message. Either failure offers "Try again with a new invoice".
 - **Local relay choice.** Users can pick which of their published relays Velvet uses. The choice is stored on the device only and never publishes a NIP-65 (kind 10002) event. Each relay can be excluded, or limited to read or write.
 - **Relay health LEDs** in the relay chooser, with four states: online, degraded, offline, and checking. A probe sends one harmless `REQ`/`CLOSE` and creates or publishes no events. Status shows as provisional until enough probes have run.
 - **Settings page** with the user's published relays, wallet settings, and (for creators) media server settings.

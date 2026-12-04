@@ -48,35 +48,50 @@ export function verifyPreimage(invoice: string, preimageHex: string): boolean {
  * The author's LNURL service is the signer of the receipt. Callers must check that
  * the receipt's signer equals the author's advertised `nostrPubkey`.
  */
-export function zapReceiptPaysPost(receipt: NostrEvent, options: {
+export interface ReceiptCheckOptions {
   authorPubkey: string;
   postId: string;
   priceSats: number;
   fanPubkey: string;
   nostrServicePubkey: string;
-}): boolean {
-  if (receipt.kind !== 9735) return false;
-  if (receipt.pubkey !== options.nostrServicePubkey) return false;
+}
+
+/**
+ * Amount in millisats that a valid receipt for this post and fan actually paid,
+ * taken from the zap request. Returns undefined when the receipt is not a valid
+ * payment record for this post and fan.
+ */
+export function receiptPaidMsat(receipt: NostrEvent, options: ReceiptCheckOptions): number | undefined {
+  if (receipt.kind !== 9735) return undefined;
+  if (receipt.pubkey !== options.nostrServicePubkey) return undefined;
 
   const tag = (name: string) => receipt.tags.find(([n]) => n === name)?.[1];
   const address = postAddress(options.authorPubkey, options.postId);
-  if (tag('p') !== options.authorPubkey) return false;
-  if (tag('a') !== address) return false;
+  if (tag('p') !== options.authorPubkey) return undefined;
+  if (tag('a') !== address) return undefined;
 
   const description = tag('description');
-  if (!description) return false;
+  if (!description) return undefined;
   let request: NostrEvent;
   try {
     request = JSON.parse(description) as NostrEvent;
   } catch {
-    return false;
+    return undefined;
   }
-  if (request.kind !== 9734 || request.pubkey !== options.fanPubkey) return false;
-  if (!request.tags.some(([n, v]) => n === 'a' && v === address)) return false;
+  if (request.kind !== 9734 || request.pubkey !== options.fanPubkey) return undefined;
+  if (!request.tags.some(([n, v]) => n === 'a' && v === address)) return undefined;
 
-  // The zap must pay exactly the price the creator set. Overpayments and underpayments don't unlock.
   const amountMsat = Number(request.tags.find(([n]) => n === 'amount')?.[1]);
-  return Number.isFinite(amountMsat) && amountMsat === options.priceSats * 1000;
+  return Number.isFinite(amountMsat) ? amountMsat : undefined;
+}
+
+/**
+ * Check whether a kind 9735 zap receipt pays for a given post. The zap must pay
+ * exactly the price the creator set. Overpayments and underpayments don't unlock.
+ */
+export function zapReceiptPaysPost(receipt: NostrEvent, options: ReceiptCheckOptions): boolean {
+  const paidMsat = receiptPaidMsat(receipt, options);
+  return paidMsat !== undefined && paidMsat === options.priceSats * 1000;
 }
 
 /** Build the tags for a grant event addressed to one fan. */
