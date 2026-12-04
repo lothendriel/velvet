@@ -1,7 +1,11 @@
 import type { NostrEvent, NostrSigner } from '@nostrify/nostrify';
+import { decryptContent, encryptContent, generateContentKey, isEncryptedContent, keyToBase64 } from '@/lib/velvetCrypto';
 
 /** Addressable Velvet creator post kind. Documented in NIP.md. */
 export const VELVET_POST_KIND = 35421;
+
+/** Addressable vault kind holding a post's content key, encrypted to the author only. */
+export const VELVET_VAULT_KIND = 34827;
 
 /** Largest price a creator can set for a locked post, in sats. */
 export const MAX_PRICE_SATS = 1_000_000;
@@ -30,9 +34,11 @@ export interface VelvetPost {
   /** Price in sats for locked posts. */
   priceSats?: number;
   createdAt: number;
-  /** Body text. Undefined for locked posts the viewer cannot decrypt. */
+  /** Address of the post, `35421:<author>:<d>`. */
+  address: string;
+  /** Body text for free posts. Locked posts are decrypted separately, per viewer. */
   body?: string;
-  /** Media attachments. Undefined for locked posts the viewer cannot decrypt. */
+  /** Media attachments for free posts. */
   media?: VelvetMedia[];
 }
 
@@ -49,7 +55,7 @@ export function isVelvetPost(event: NostrEvent): boolean {
   if (!d || (access !== 'free' && access !== 'locked')) return false;
   if (access === 'locked') {
     const price = Number(tagValue(event, 'price'));
-    return Number.isInteger(price) && price > 0 && price <= MAX_PRICE_SATS;
+    return Number.isInteger(price) && price > 0 && price <= MAX_PRICE_SATS && isEncryptedContent(event.content);
   }
   return true;
 }
@@ -89,11 +95,16 @@ export function parseLockedPayload(plaintext: string): LockedPayload | undefined
   }
 }
 
+/** Build the address of a post: `35421:<author>:<d>`. */
+export function postAddressOf(event: NostrEvent): string {
+  return `${VELVET_POST_KIND}:${event.pubkey}:${tagValue(event, 'd') ?? ''}`;
+}
+
 /**
  * Build a Velvet post from a kind 35421 event. Free posts are readable as-is.
- * Locked posts need `decrypted`, which is the plaintext payload from the signer.
+ * Locked posts keep their ciphertext in `event.content` until a viewer holds the key.
  */
-export function parseVelvetPost(event: NostrEvent, decrypted?: LockedPayload): VelvetPost | undefined {
+export function parseVelvetPost(event: NostrEvent): VelvetPost | undefined {
   if (!isVelvetPost(event)) return undefined;
   const access = tagValue(event, 'access') as VelvetPostAccess;
   const base = {
@@ -102,31 +113,47 @@ export function parseVelvetPost(event: NostrEvent, decrypted?: LockedPayload): V
     title: tagValue(event, 'title') ?? '',
     access,
     createdAt: event.created_at,
+    address: postAddressOf(event),
   };
   if (access === 'free') {
     return { ...base, body: event.content, media: mediaFromImeta(event) };
   }
-  return {
-    ...base,
-    priceSats: Number(tagValue(event, 'price')),
-    body: decrypted?.body,
-    media: decrypted?.media,
-  };
+  return { ...base, priceSats: Number(tagValue(event, 'price')) };
 }
 
-/** Encrypt a locked post payload to the author's own pubkey using the signer. */
-export async function encryptLockedPayload(signer: NostrSigner, authorPubkey: string, payload: LockedPayload): Promise<string> {
+/**
+ * Seal a locked post. Generates a content key, encrypts the payload with it,
+ * and NIP-44 encrypts the key to the author so the author can recover it later.
+ */
+export async function sealLockedPost(
+  signer: NostrSigner,
+  authorPubkey: string,
+  payload: LockedPayload,
+): Promise<{ content: string; vault: string }> {
   if (!signer.nip44) throw new Error('Your signer does not support NIP-44 encryption.');
-  return signer.nip44.encrypt(authorPubkey, JSON.stringify(payload));
+  const key = generateContentKey();
+  const content = await encryptContent(key, JSON.stringify(payload));
+  const vault = await signer.nip44.encrypt(authorPubkey, keyToBase64(key));
+  return { content, vault };
 }
 
-/** Decrypt a locked post payload encrypted to the author's own pubkey. */
-export async function decryptLockedPayload(signer: NostrSigner, authorPubkey: string, ciphertext: string): Promise<LockedPayload | undefined> {
-  if (!signer.nip44) throw new Error('Your signer does not support NIP-44 encryption.');
-  return parseLockedPayload(await signer.nip44.decrypt(authorPubkey, ciphertext));
+/** Recover a post's content key from the author's vault. Returns undefined on failure. */
+export async function openVault(signer: NostrSigner, authorPubkey: string, vault: string): Promise<string | undefined> {
+  if (!signer.nip44) return undefined;
+  try {
+    return await signer.nip44.decrypt(authorPubkey, vault);
+  } catch {
+    return undefined;
+  }
 }
 
-/** Build the tags for a Velvet post. Every Velvet post is marked NSFW (NIP-36 content-warning). */
+/** Decrypt a locked post's payload with its content key. Returns undefined if the key is wrong. */
+export async function openLockedContent(keyBase64: string, content: string): Promise<LockedPayload | undefined> {
+  const plaintext = await decryptContent(keyBase64, content);
+  return plaintext === undefined ? undefined : parseLockedPayload(plaintext);
+}
+
+/** Build the tags for a Velvet post. Free posts carry public imeta; locked posts carry a price. */
 export function buildVelvetPostTags(options: {
   id: string;
   title: string;
@@ -152,4 +179,13 @@ export function buildVelvetPostTags(options: {
     tags.push(['alt', 'Velvet creator post (free to view).']);
   }
   return tags;
+}
+
+/** Build the tags for the author's private vault entry for a locked post. */
+export function buildVaultTags(postId: string): string[][] {
+  return [
+    ['d', postId],
+    ['client', 'Velvet'],
+    ['alt', 'Velvet private key for a locked post. Readable only by its author.'],
+  ];
 }

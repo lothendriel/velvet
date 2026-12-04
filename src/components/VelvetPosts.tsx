@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNostr } from '@nostrify/react';
 import type { NostrEvent } from '@nostrify/nostrify';
 import { nip19 } from 'nostr-tools';
-import { ArrowRight, Eye, ImagePlus, LockKeyhole, Radio, Smile, Unlock, X } from 'lucide-react';
+import { ArrowRight, Eye, ImagePlus, LockKeyhole, MessageCircle, Radio, Smile, Unlock, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuthor } from '@/hooks/useAuthor';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
@@ -14,15 +14,22 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import {
   MAX_PRICE_SATS,
   VELVET_POST_KIND,
+  VELVET_VAULT_KIND,
+  buildVaultTags,
   buildVelvetPostTags,
-  decryptLockedPayload,
-  encryptLockedPayload,
   isVelvetPost,
+  openLockedContent,
+  openVault,
   parseVelvetPost,
+  sealLockedPost,
+  type LockedPayload,
   type VelvetMedia,
   type VelvetPost,
   type VelvetPostAccess,
 } from '@/lib/velvetPosts';
+import { VELVET_GRANT_KIND } from '@/lib/velvetUnlock';
+import { keyFromBase64 } from '@/lib/velvetCrypto';
+import { UnlockButton, useGrantIssuer } from '@/components/VelvetUnlock';
 
 const MAX_BODY = 5000;
 
@@ -33,19 +40,11 @@ const EMOJI = [
   '🌹', '🍷', '🥂', '💎', '👑', '🎀', '📸', '🎥', '🔞', '👀',
 ];
 
-/**
- * Load Velvet posts from relays. Only kind 35421 events that pass validation are
- * kept, and only the newest version of each post (per author + d tag) is returned.
- * Locked payloads are decrypted only for the author, since subscriber key delivery
- * is not built yet.
- */
-async function loadVelvetPosts(
-  nostr: ReturnType<typeof useNostr>['nostr'],
-  filter: { authors?: string[]; limit: number },
-  signal: AbortSignal,
-  viewer: ReturnType<typeof useCurrentUser>['user'],
-): Promise<VelvetPost[]> {
-  const events = await nostr.query([{ kinds: [VELVET_POST_KIND], ...filter }], { signal });
+type ViewerNostr = ReturnType<typeof useNostr>['nostr'];
+type Viewer = ReturnType<typeof useCurrentUser>['user'];
+
+/** Keep only the newest version of each post (per author + d tag) from raw events. */
+function newestPostEvents(events: NostrEvent[]): NostrEvent[] {
   const latest = new Map<string, NostrEvent>();
   for (const event of events) {
     if (!isVelvetPost(event)) continue;
@@ -54,20 +53,69 @@ async function loadVelvetPosts(
     const previous = latest.get(key);
     if (!previous || event.created_at > previous.created_at) latest.set(key, event);
   }
+  return Array.from(latest.values());
+}
 
+/**
+ * The viewer's content key for a post, if they have one. The author can always
+ * recover it from their vault. Other viewers get it only from a grant addressed
+ * to them (kind 7963), which the author publishes after payment.
+ */
+async function fetchContentKey(
+  nostr: ViewerNostr,
+  viewer: Viewer,
+  post: VelvetPost,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  if (!viewer) return undefined;
+  if (viewer.pubkey === post.event.pubkey) {
+    const [vault] = await nostr.query([{ kinds: [VELVET_VAULT_KIND], authors: [viewer.pubkey], '#d': [post.id], limit: 1 }], { signal });
+    if (!vault) return undefined;
+    return openVault(viewer.signer, viewer.pubkey, vault.content);
+  }
+  const [grant] = await nostr.query([{
+    kinds: [VELVET_GRANT_KIND],
+    authors: [post.event.pubkey],
+    '#p': [viewer.pubkey],
+    '#a': [post.address],
+    limit: 1,
+  }], { signal });
+  if (!grant || !viewer.signer.nip44) return undefined;
+  try {
+    const key = await viewer.signer.nip44.decrypt(grant.pubkey, grant.content);
+    return keyFromBase64(key) ? key : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Load Velvet posts from relays. Free posts are returned in full. Locked posts
+ * are returned with their body hidden, and are decrypted only for a viewer who
+ * holds the content key.
+ */
+async function loadVelvetPosts(
+  nostr: ViewerNostr,
+  filter: { authors?: string[]; limit: number },
+  signal: AbortSignal,
+  viewer: Viewer,
+): Promise<VelvetPost[]> {
+  const events = await nostr.query([{ kinds: [VELVET_POST_KIND], ...filter }], { signal });
   const posts: VelvetPost[] = [];
-  for (const event of latest.values()) {
-    let decrypted;
-    const isOwn = viewer?.pubkey === event.pubkey;
-    if (isOwn && viewer?.signer.nip44 && event.tags.some(([name, value]) => name === 'access' && value === 'locked')) {
-      try {
-        decrypted = await decryptLockedPayload(viewer.signer, event.pubkey, event.content);
-      } catch {
-        decrypted = undefined;
+  for (const event of newestPostEvents(events)) {
+    const parsed = parseVelvetPost(event);
+    if (!parsed) continue;
+    if (parsed.access === 'locked') {
+      const key = await fetchContentKey(nostr, viewer, parsed, signal).catch(() => undefined);
+      if (key) {
+        const payload = await openLockedContent(key, event.content);
+        if (payload) {
+          parsed.body = payload.body;
+          parsed.media = payload.media;
+        }
       }
     }
-    const parsed = parseVelvetPost(event, decrypted);
-    if (parsed) posts.push(parsed);
+    posts.push(parsed);
   }
   return posts.sort((a, b) => b.createdAt - a.createdAt);
 }
@@ -115,6 +163,82 @@ function MediaGrid({ media }: { media: VelvetMedia[] }) {
   );
 }
 
+/** Reply and reaction actions. Only logged-in users can use them; Velvet only allows replies and reactions from regular users. */
+function PostActions({ post }: { post: VelvetPost }) {
+  const { user } = useCurrentUser();
+  const { mutateAsync: publish, isPending } = useNostrPublish();
+  const queryClient = useQueryClient();
+  const [replying, setReplying] = useState(false);
+  const [reply, setReply] = useState('');
+  const [liked, setLiked] = useState(false);
+  const [message, setMessage] = useState('');
+
+  const react = async () => {
+    if (!user || liked) return;
+    setMessage('');
+    try {
+      await publish({ kind: 7, content: '+', tags: [['e', post.event.id], ['p', post.event.pubkey], ['a', post.address], ['k', String(VELVET_POST_KIND)]] });
+      setLiked(true);
+    } catch {
+      setMessage('Reaction did not publish. Check your relay connection.');
+    }
+  };
+
+  const sendReply = async () => {
+    const text = reply.trim();
+    if (!user || !text) return;
+    setMessage('');
+    try {
+      await publish({
+        kind: 1111,
+        content: text,
+        tags: [
+          ['A', post.address, '', post.event.pubkey],
+          ['K', String(VELVET_POST_KIND)],
+          ['P', post.event.pubkey],
+          ['a', post.address, '', post.event.pubkey],
+          ['e', post.event.id, '', post.event.pubkey],
+          ['k', String(VELVET_POST_KIND)],
+          ['p', post.event.pubkey],
+          ['content-warning', 'NSFW: adult content'],
+        ],
+      });
+      setReply('');
+      setReplying(false);
+      await queryClient.invalidateQueries({ queryKey: ['velvet-replies', post.address] });
+    } catch {
+      setMessage('Reply did not publish. Check your relay connection.');
+    }
+  };
+
+  if (!user) return null;
+
+  return (
+    <div className="velvet-post-actions">
+      <div className="velvet-action-row">
+        <button type="button" className={`velvet-action ${liked ? 'velvet-action-active' : ''}`} onClick={() => void react()} disabled={liked || isPending} aria-label={liked ? 'Reacted' : 'React to this post'}>
+          {liked ? 'Reacted' : 'React'}
+        </button>
+        <button type="button" className="velvet-action" onClick={() => setReplying((open) => !open)} aria-expanded={replying} aria-label="Reply to this post">
+          <MessageCircle size={14} /> Reply
+        </button>
+      </div>
+      {replying && (
+        <div className="velvet-reply-box">
+          <label className="velvet-field">
+            <span className="visually-hidden">Your reply</span>
+            <textarea value={reply} maxLength={2000} rows={2} onChange={(event) => setReply(event.target.value)} placeholder="Write a reply…" />
+          </label>
+          <div className="velvet-composer-actions">
+            <button type="button" className="primary-button" disabled={!reply.trim() || isPending} onClick={() => void sendReply()}>Reply</button>
+          </div>
+        </div>
+      )}
+      {message && <p className="error-message" role="alert">{message}</p>}
+    </div>
+  );
+}
+
 /** One Velvet post card. Used on the home feed and on creator profiles. */
 export function VelvetPostCard({ post, showAuthor = false }: { post: VelvetPost; showAuthor?: boolean }) {
   const author = useAuthor(showAuthor ? post.event.pubkey : undefined);
@@ -124,6 +248,7 @@ export function VelvetPostCard({ post, showAuthor = false }: { post: VelvetPost;
   const authorName = metadata?.display_name || metadata?.name || `${post.event.pubkey.slice(0, 8)}…${post.event.pubkey.slice(-6)}`;
   const authorPicture = metadata?.picture?.startsWith('https://') ? metadata.picture : undefined;
   const npub = nip19.npubEncode(post.event.pubkey);
+  const unlocked = post.body !== undefined;
 
   return (
     <article className="creator-post-card velvet-post-card">
@@ -143,11 +268,11 @@ export function VelvetPostCard({ post, showAuthor = false }: { post: VelvetPost;
         </span>
       </div>
       {post.title && <h3 className="velvet-post-title">{post.title}</h3>}
-      {post.body === undefined ? (
+      {post.access === 'locked' && !unlocked ? (
         <div className="velvet-post-locked">
           <LockKeyhole size={18} />
           <strong>Locked post · {post.priceSats?.toLocaleString()} sats</strong>
-          <span>{isAuthor ? 'We could not decrypt this post with your signer.' : 'Unlock to read this post. Payments are coming next.'}</span>
+          <span>{isAuthor ? 'We could not open this post with your key.' : 'Pay to unlock. Only paying fans can read this post.'}</span>
         </div>
       ) : (
         <>
@@ -156,6 +281,8 @@ export function VelvetPostCard({ post, showAuthor = false }: { post: VelvetPost;
           <MediaGrid media={post.media ?? []} />
         </>
       )}
+      {post.access === 'locked' && !unlocked && !isAuthor && <UnlockButton post={post} />}
+      <PostActions post={post} />
     </article>
   );
 }
@@ -213,17 +340,22 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
   };
 
   const submit = async () => {
-    if (!canPublish) return;
+    if (!canPublish || !user.signer.nip44) return;
     setMessage('');
     try {
       const id = crypto.randomUUID();
       const trimmed = body.trim();
       const tags = buildVelvetPostTags({ id, title: title.trim(), access, priceSats: price, media });
-      const content = access === 'free'
-        ? trimmed
-        : await encryptLockedPayload(user.signer, user.pubkey, { body: trimmed, media });
-      // buildVelvetPostTags adds public imeta only for free posts; locked media stays inside the encrypted payload.
-      await publish({ kind: VELVET_POST_KIND, content, tags });
+      if (access === 'free') {
+        await publish({ kind: VELVET_POST_KIND, content: trimmed, tags });
+      } else {
+        // Locked: the body and media are encrypted with a per-post key. The key goes into
+        // the author's private vault, so it can be recovered and used for grants later.
+        const payload: LockedPayload = { body: trimmed, media };
+        const sealed = await sealLockedPost(user.signer, user.pubkey, payload);
+        await publish({ kind: VELVET_VAULT_KIND, content: sealed.vault, tags: buildVaultTags(id) });
+        await publish({ kind: VELVET_POST_KIND, content: sealed.content, tags });
+      }
       setBody('');
       setTitle('');
       setPriceInput('');
@@ -297,8 +429,8 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
 
       <p className="velvet-composer-note">
         {access === 'free'
-          ? 'Every Velvet post is marked 18+ and its media is blurred until a viewer chooses to see it. Text and media are public Nostr content.'
-          : 'Every Velvet post is marked 18+. Locked text and media are encrypted with your Nostr key. Only the price is public. Fans can unlock after payment, which comes next.'}
+          ? 'Every Velvet post is marked 18+ and its media is blurred until a viewer chooses to see it. Free text and media are public Nostr content.'
+          : 'Every Velvet post is marked 18+. Locked text and media are encrypted with a per-post key, which only paying fans receive. Only the price is public.'}
       </p>
       {message && <p className="error-message" role="alert">{message}</p>}
       <div className="velvet-composer-actions">
@@ -310,18 +442,24 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
   );
 }
 
-/** Creator profile section that lists free and locked posts. */
-export function VelvetPostsSection({ pubkey, displayName }: { pubkey: string; displayName: string }) {
+/**
+ * Creator profile section that lists free and locked posts.
+ * `canPost` must be true only for the owner's published creator status. Regular users never see the composer.
+ */
+export function VelvetPostsSection({ pubkey, displayName, canPost }: { pubkey: string; displayName: string; canPost: boolean }) {
   const { user } = useCurrentUser();
   const isAuthor = user?.pubkey === pubkey;
   const postsQuery = useCreatorPosts(pubkey);
+  const ownLockedPosts = postsQuery.data?.filter((post) => post.access === 'locked') ?? [];
+  // The owner's client issues access grants for paid fans. Only runs for the owner's own published creator profile.
+  useGrantIssuer(isAuthor && canPost ? pubkey : undefined, ownLockedPosts);
 
   return (
     <section className="profile-section" id="posts">
       <div className="profile-section-heading">
         <div><span className="eyebrow">POSTS</span><h2>From {displayName}</h2></div>
       </div>
-      {isAuthor && <VelvetPostComposer pubkey={pubkey} />}
+      {isAuthor && canPost && <VelvetPostComposer pubkey={pubkey} />}
       {postsQuery.isPending ? <div className="profile-card-skeleton" /> : postsQuery.data && postsQuery.data.length > 0 ? (
         <div className="creator-post-list">
           {postsQuery.data.map((post) => <VelvetPostCard key={post.event.id} post={post} />)}

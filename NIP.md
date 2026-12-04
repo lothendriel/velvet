@@ -4,13 +4,13 @@ Custom event schemas defined by Velvet. Each kind below is unused by any NIP or 
 
 ## Kind 35421: Velvet creator post (addressable)
 
-A creator post that is either free (public plaintext) or locked (NIP-44 encrypted).
+A creator post that is either free (public plaintext) or locked (encrypted with a per-post key).
 
 - **Kind:** `35421` (addressable, `30000 <= kind < 40000`)
 - **Identity:** `pubkey` + `kind` + `d` tag. Editing a post republishes with the same `d`.
 - **content:**
   - `access=free`: plaintext post body. Media is listed in public `imeta` tags.
-  - `access=locked`: NIP-44 ciphertext encrypted to the author's own pubkey. The plaintext is a JSON object `{"body": string, "media": [{"url": string, "mime"?: string, "sha256"?: string}]}`. Locked media never appears in public tags.
+  - `access=locked`: ciphertext, `v1:` + base64(iv || AES-256-GCM ciphertext), encrypted with the post's random 32-byte content key. The plaintext is JSON `{"body": string, "media": [{"url": string, "mime"?: string, "sha256"?: string}]}`. Locked media never appears in public tags.
 - **Tags:**
   - `d` (required): unique post identifier.
   - `access` (required): `free` or `locked`.
@@ -21,10 +21,45 @@ A creator post that is either free (public plaintext) or locked (NIP-44 encrypte
   - `client` (required): `["client", "Velvet"]`.
   - `alt` (required by NIP-31): human-readable description.
 
-### Access model (current stage)
+## Kind 34827: Velvet post key vault (addressable, author only)
 
-Locked content is encrypted to the author only. Subscriber access (key delivery after payment) is not implemented yet, so fans see a locked placeholder. Future subscriber access will be added via separate events and must not change the schema above.
+Holds the content key of a locked post so the author can recover it and issue grants.
 
-### Validation
+- **Identity:** `pubkey` + `kind` + `d` tag, where `d` equals the post's `d`.
+- **content:** NIP-44 self-encrypted base64 of the 32-byte content key.
+- **Visibility:** the author's client is the only reader. Nobody else can decrypt it.
 
-Velvet shows only kind 35421 posts. It does not read or publish kind 1 notes. Clients must ignore events where `d` is missing or `access` is not `free` or `locked`. Clients must trust only events whose author is the creator being viewed.
+## Kind 7963: Velvet access grant (regular)
+
+Gives one paid fan the content key of one locked post.
+
+- **Tags:**
+  - `d` (required): `<post d>:<fan pubkey>`.
+  - `a` (required): `35421:<author pubkey>:<post d>`.
+  - `p` (required): the fan's pubkey.
+  - `alt` (required): human-readable description.
+- **content:** NIP-44 ciphertext from the author to the fan, containing the base64 content key.
+- **Issued by:** the author's client, after it sees a valid payment receipt (see below).
+
+## Payment proof
+
+A fan unlocks a locked post by paying its price. Payment is proven by a NIP-57 zap receipt (kind 9735) that:
+
+- is signed by the author's Lightning service pubkey (the `nostrPubkey` in the author's LNURL-pay response),
+- has `p` = the author and `a` = the post address,
+- has a `description` containing a zap request (kind 9734) from the fan, whose `a` tag matches the post and whose `amount` is at least the price.
+
+Velvet only grants access to a fan after a receipt like this exists. A post's content key is never published in the clear, and a non-paying viewer can't decrypt a locked post.
+
+## Access rules
+
+- Only the author can publish posts. Regular users may react to and reply to posts.
+- A locked post's body is decrypted only for its author (via the vault) or a fan with a grant.
+- Velvet shows only kind 35421 posts. It does not read or publish kind 1 notes.
+- Clients must ignore events where `d` is missing, `access` is not `free` or `locked`, or a locked post has no valid `price`.
+- Clients must trust only events whose author is the creator being viewed.
+
+## Known limits
+
+- A grant can only be issued by the creator's client, which holds the vault. A fan's unlock completes when the creator's client is online and sees the receipt.
+- A fan who has the content key can keep it or share it. Revoking access does not remove past access.
