@@ -43,7 +43,7 @@ Gives one paid fan the content key of one locked post.
 
 ## Payment proof
 
-A fan unlocks a locked post by paying its price. Payment is proven by a NIP-57 zap receipt (kind 9735) that:
+A fan unlocks a locked post by zapping the author exactly the post's price. Velvet does not offer plain Lightning payments for unlocks yet. Payment is proven by a NIP-57 zap receipt (kind 9735) that:
 
 - is signed by the author's Lightning service pubkey (the `nostrPubkey` in the author's LNURL-pay response),
 - has `p` = the author and `a` = the post address,

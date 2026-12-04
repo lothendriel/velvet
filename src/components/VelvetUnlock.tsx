@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNostr } from '@nostrify/react';
 import type { NostrEvent } from '@nostrify/nostrify';
+import QRCode from 'qrcode';
 import { LockKeyhole, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { ZapDialog } from '@/components/ZapDialog';
+import { useZaps } from '@/hooks/useZaps';
+import { useWallet } from '@/hooks/useWallet';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useNostrPublish } from '@/hooks/useNostrPublish';
 import { useAuthor } from '@/hooks/useAuthor';
@@ -73,13 +75,66 @@ export function UnlockButton({ post }: { post: VelvetPost }) {
           <Loader2 className="spin" size={13} /> Payment received. Waiting for access from the creator…
         </p>
       ) : (
-        <ZapDialog target={targetEvent}>
-          <Button className="velvet-unlock-button" onClick={() => setWaiting(true)}>
-            <LockKeyhole size={14} /> Unlock for {price.toLocaleString()} sats
-          </Button>
-        </ZapDialog>
+        <UnlockPayment target={targetEvent} price={price} onStart={() => setWaiting(true)} />
       )}
       {waiting && !paid && <p className="velvet-unlock-hint">Waiting for your payment to confirm…</p>}
+    </div>
+  );
+}
+
+/**
+ * Pays the fixed post price as a zap. Unlike ZapDialog, there is no amount picker,
+ * so the receipt always matches the price. The zap hook checks the invoice amount
+ * before any wallet is used, and falls back to showing the invoice for manual payment.
+ */
+function UnlockPayment({ target, price, onStart }: { target: NostrEvent; price: number; onStart: () => void }) {
+  const { webln, activeNWC } = useWallet();
+  const { zap, isZapping, invoice, setInvoice } = useZaps(target, webln, activeNWC);
+  const [copied, setCopied] = useState(false);
+  const [qrUrl, setQrUrl] = useState('');
+
+  useEffect(() => {
+    if (!invoice) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setQrUrl('');
+      return;
+    }
+    let cancelled = false;
+    QRCode.toDataURL(invoice.toUpperCase(), { width: 240, margin: 1 })
+      .then((url) => { if (!cancelled) setQrUrl(url); })
+      .catch(() => { if (!cancelled) setQrUrl(''); });
+    return () => { cancelled = true; };
+  }, [invoice]);
+
+  const pay = () => {
+    onStart();
+    void zap(price, `Velvet unlock`);
+  };
+
+  const copy = async () => {
+    if (!invoice) return;
+    await navigator.clipboard.writeText(invoice);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <div className="velvet-unlock-pay">
+      <Button className="velvet-unlock-button" onClick={pay} disabled={isZapping}>
+        {isZapping ? <Loader2 className="spin" size={14} /> : <LockKeyhole size={14} />}
+        {isZapping ? 'Creating invoice…' : `Unlock for ${price.toLocaleString()} sats`}
+      </Button>
+      {invoice && (
+        <div className="velvet-unlock-invoice">
+          <p className="velvet-unlock-hint">Pay this invoice with any Lightning wallet. Access unlocks after payment.</p>
+          {qrUrl && <img src={qrUrl} alt="Lightning invoice QR code" className="velvet-unlock-qr" />}
+          <div className="velvet-unlock-invoice-row">
+            <code className="velvet-unlock-code">{invoice.slice(0, 24)}…</code>
+            <Button variant="outline" size="sm" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy'}</Button>
+            <Button variant="ghost" size="sm" onClick={() => setInvoice(null)}>Cancel</Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -108,6 +163,9 @@ export function useGrantIssuer(pubkey: string | undefined, lockedPosts: VelvetPo
 
         // Find fans who have a valid receipt for this post, then grant each one once.
         const receipts = await nostr.query([{ kinds: [9735], '#a': [post.address], '#p': [pubkey], limit: 200 }]);
+        // Only receipts signed by the author's own Lightning service count as payment.
+        const serviceKey = await authorServicePubkey(nostr, pubkey);
+        if (!serviceKey) continue;
         const fans = new Set<string>();
         for (const receipt of receipts) {
           const request = receipt.tags.find(([name]) => name === 'description')?.[1];
@@ -124,7 +182,7 @@ export function useGrantIssuer(pubkey: string | undefined, lockedPosts: VelvetPo
             postId: post.id,
             priceSats: post.priceSats ?? 0,
             fanPubkey: fan,
-            nostrServicePubkey: receipt.pubkey,
+            nostrServicePubkey: serviceKey,
           })) fans.add(fan);
         }
 
@@ -158,8 +216,8 @@ export function useGrantIssuer(pubkey: string | undefined, lockedPosts: VelvetPo
  * The Lightning service's Nostr pubkey, as advertised in the author's LNURL-pay response.
  * Receipts must be signed by this key to count as payment.
  */
-async function authorServicePubkey(nostr: ReturnType<typeof useNostr>['nostr'], authorPubkey: string, signal: AbortSignal): Promise<string | undefined> {
-  const [profile] = await nostr.query([{ kinds: [0], authors: [authorPubkey], limit: 1 }], { signal });
+async function authorServicePubkey(nostr: ReturnType<typeof useNostr>['nostr'], authorPubkey: string, signal?: AbortSignal): Promise<string | undefined> {
+  const [profile] = await nostr.query([{ kinds: [0], authors: [authorPubkey], limit: 1 }], { signal: signal ?? AbortSignal.timeout(5000) });
   if (!profile) return undefined;
   try {
     const metadata = JSON.parse(profile.content) as { lud16?: unknown; lud06?: unknown };
