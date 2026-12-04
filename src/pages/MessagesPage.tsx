@@ -14,6 +14,7 @@ import { ProfileAvatar } from '@/components/ProfileAvatar';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import type { ChatRumor } from '@/lib/velvetMessages';
+import { clearConversation, readClearedAt, visibleAfterClear } from '@/lib/velvetClearedMessages';
 
 /** The signed-in user's private messages. Creators see paid fan messages and can reply. */
 export function MessagesPage() {
@@ -125,6 +126,15 @@ function ThreadView({ thread }: { thread: Thread }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const npub = nip19.npubEncode(thread.peer);
+  // Clearing hides older messages on this device only. The paid-block logic still reads the full thread.
+  const viewer = user?.pubkey ?? '';
+  const [clearedAt, setClearedAt] = useState(() => readClearedAt(viewer, thread.peer));
+  const visibleMessages = visibleAfterClear(thread.messages, clearedAt);
+  const clearThread = () => {
+    if (!window.confirm('Clear this conversation on this device? The messages stay on Nostr and the other person keeps theirs.')) return;
+    clearConversation(viewer, thread.peer);
+    setClearedAt(readClearedAt(viewer, thread.peer));
+  };
   // Creators are the moderator-approved accounts. Anyone else replying here is a fan who paid for the block.
   const approved = useApprovedCreators();
   const isCreator = Boolean(user && approved.data?.has(user.pubkey));
@@ -149,11 +159,15 @@ function ThreadView({ thread }: { thread: Thread }) {
     <section className="flex min-h-0 flex-col gap-3 md:h-full" aria-labelledby="thread-title">
       <div className="flex shrink-0 items-center justify-between gap-2">
         <h2 id="thread-title" className="text-base font-semibold"><PeerName pubkey={thread.peer} /></h2>
-        <Link className="text-xs text-muted-foreground" to={`/${npub}`}>View profile</Link>
+        <div className="flex shrink-0 items-center gap-3">
+          <button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" onClick={clearThread}>Clear conversation</button>
+          <Link className="text-xs text-muted-foreground" to={`/${npub}`}>View profile</Link>
+        </div>
       </div>
       {/* Only the messages scroll. The reply box below stays in place. */}
       <ol className="grid min-h-0 flex-1 content-start gap-2 overflow-y-auto pr-1" aria-label="Messages">
-        {thread.messages.map((message) => (
+        {visibleMessages.length === 0 && <li className="py-6 text-center text-sm text-muted-foreground">This conversation is cleared on this device.</li>}
+        {visibleMessages.map((message) => (
           <MessageBubble key={message.id} message={message} mine={message.pubkey === user?.pubkey} />
         ))}
       </ol>
