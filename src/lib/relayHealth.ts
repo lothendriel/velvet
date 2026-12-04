@@ -1,70 +1,151 @@
 /**
- * Relay health probe for Velvet's relay list.
+ * Relay health for Velvet's relay list.
  *
- * Opens a WebSocket to the relay, waits for it to open, and closes it. No Nostr
- * messages are sent, so the probe creates no events, subscriptions, or publishes.
+ * A probe connects over WebSocket and sends one harmless NIP-01 request: a
+ * `REQ` for at most one kind 0 event from a fixed pubkey, closed with `CLOSE`
+ * straight after. It counts as healthy only when the relay answers with
+ * `EOSE`, `EVENT`, or `CLOSED` for that subscription. Opening a socket is not
+ * enough, because a relay can accept connections and still refuse Nostr traffic.
+ *
+ * No events are created, published, or stored. Results are smoothed over a
+ * rolling window, so one bad sample doesn't flip the light.
  */
 
-export type RelayHealthStatus = 'checking' | 'online' | 'slow' | 'offline';
+export type RelayHealthStatus = 'checking' | 'online' | 'degraded' | 'offline';
 
 export interface RelayHealth {
   status: RelayHealthStatus;
-  /** Time to open the socket, in milliseconds. Only set when the relay connected. */
+  /** Latest successful round-trip in milliseconds, if any probe has succeeded. */
+  latencyMs?: number;
+  /** Consecutive failed probes. Resets on success. */
+  consecutiveFailures: number;
+  /** Probes in the rolling window that succeeded. */
+  successes: number;
+  /** Total probes in the rolling window. */
+  samples: number;
+}
+
+/** A successful probe slower than this counts as degraded. */
+export const SLOW_THRESHOLD_MS = 2000;
+
+/** Give up on one probe after this long. */
+export const PROBE_TIMEOUT_MS = 6000;
+
+/** Rolling window size. Status is decided over the last N probes. */
+export const WINDOW_SIZE = 5;
+
+/** Fixed, public pubkey used for the probe query. Any valid 64-hex pubkey works. */
+const PROBE_AUTHOR = '3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d';
+
+/** One probe outcome. */
+export interface ProbeResult {
+  ok: boolean;
   latencyMs?: number;
 }
 
-/** A connection slower than this is reported as "slow" rather than "online". */
-export const SLOW_THRESHOLD_MS = 1500;
-
-/** Give up on a relay after this long. */
-export const PROBE_TIMEOUT_MS = 5000;
-
-/** Open a relay WebSocket and report whether it connected and how long it took. */
-export function probeRelay(url: string, timeoutMs = PROBE_TIMEOUT_MS): Promise<RelayHealth> {
+/**
+ * Run one probe. Resolves when the relay answers the probe request, or fails
+ * on error, close, or timeout. Never throws.
+ */
+export function runProbe(url: string, timeoutMs = PROBE_TIMEOUT_MS): Promise<ProbeResult> {
   return new Promise((resolve) => {
-    if (!/^wss?:\/\//i.test(url)) {
-      resolve({ status: 'offline' });
+    if (!/^wss:\/\//i.test(url)) {
+      resolve({ ok: false });
       return;
     }
 
+    const subId = `velvet-probe-${Math.random().toString(36).slice(2, 10)}`;
     const started = performance.now();
-    let settled = false;
     let socket: WebSocket | undefined;
+    let settled = false;
 
-    const finish = (result: RelayHealth) => {
+    const finish = (result: ProbeResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       try {
+        if (socket && socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify(['CLOSE', subId]));
+        }
         socket?.close();
       } catch {
-        // Closing a socket that never opened can throw in some browsers.
+        // The socket may already be closed.
       }
       resolve(result);
     };
 
-    const timer = setTimeout(() => finish({ status: 'offline' }), timeoutMs);
+    const timer = setTimeout(() => finish({ ok: false }), timeoutMs);
 
     try {
       socket = new WebSocket(url);
     } catch {
-      finish({ status: 'offline' });
+      finish({ ok: false });
       return;
     }
 
     socket.onopen = () => {
-      const latencyMs = Math.round(performance.now() - started);
-      finish({ status: latencyMs > SLOW_THRESHOLD_MS ? 'slow' : 'online', latencyMs });
+      try {
+        socket?.send(JSON.stringify(['REQ', subId, { kinds: [0], authors: [PROBE_AUTHOR], limit: 1 }]));
+      } catch {
+        finish({ ok: false });
+      }
     };
-    socket.onerror = () => finish({ status: 'offline' });
-    socket.onclose = () => finish({ status: 'offline' });
+
+    socket.onmessage = (message) => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(String(message.data));
+      } catch {
+        return;
+      }
+      if (!Array.isArray(parsed) || parsed[1] !== subId) return;
+      const verb = parsed[0];
+      // EOSE, EVENT: the relay is serving the request. CLOSED: it refused, but it still answered as a Nostr relay.
+      if (verb === 'EOSE' || verb === 'EVENT' || verb === 'CLOSED') {
+        finish({ ok: true, latencyMs: Math.round(performance.now() - started) });
+      }
+    };
+
+    socket.onerror = () => finish({ ok: false });
+    socket.onclose = () => finish({ ok: false });
   });
 }
 
-/** Human-readable label for a status. Always shown next to the LED. */
+/** Result of applying one probe to a relay's rolling history. */
+export function nextHealth(previous: ProbeResult[], result: ProbeResult): ProbeResult[] {
+  return [...previous, result].slice(-WINDOW_SIZE);
+}
+
+/**
+ * Decide the light from the rolling window. Needs at least 3 samples before
+ * it leaves "checking". Offline needs a clear majority of failures, and the
+ * latest two probes both failing, so one bad moment doesn't flip it.
+ */
+export function summarize(history: ProbeResult[]): RelayHealth {
+  const samples = history.length;
+  const successes = history.filter((r) => r.ok).length;
+  let consecutiveFailures = 0;
+  for (let i = history.length - 1; i >= 0 && !history[i].ok; i--) consecutiveFailures++;
+  const latest = [...history].reverse().find((r) => r.ok);
+  const latencyMs = latest?.latencyMs;
+
+  const base = { latencyMs, consecutiveFailures, successes, samples };
+  if (samples < 3) return { ...base, status: 'checking' };
+
+  const ratio = successes / samples;
+  if (consecutiveFailures >= 2 || ratio < 0.5) return { ...base, status: 'offline' };
+
+  const recentOk = history.slice(-3).filter((r) => r.ok);
+  const recentSlow = recentOk.some((r) => (r.latencyMs ?? 0) > SLOW_THRESHOLD_MS);
+  if (ratio < 1 || recentSlow) return { ...base, status: 'degraded' };
+  return { ...base, status: 'online' };
+}
+
+/** Human-readable label. Always shown beside the light, so status never depends on colour. */
 export function healthLabel(health: RelayHealth | undefined): string {
   if (!health || health.status === 'checking') return 'Checking…';
-  if (health.status === 'online') return `Online${health.latencyMs !== undefined ? ` · ${health.latencyMs} ms` : ''}`;
-  if (health.status === 'slow') return `Slow${health.latencyMs !== undefined ? ` · ${health.latencyMs} ms` : ''}`;
+  const latency = health.latencyMs !== undefined && health.status !== 'offline' ? ` · ${health.latencyMs} ms` : '';
+  if (health.status === 'online') return `Online${latency}`;
+  if (health.status === 'degraded') return `Degraded${latency}`;
   return 'Offline';
 }

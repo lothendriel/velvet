@@ -659,7 +659,7 @@
 .velvet-relay-led { display:inline-flex; align-items:center; gap:6px; font-size:11px; color:var(--muted-foreground); white-space:nowrap; }
 .velvet-relay-led-dot { width:9px; height:9px; border-radius:999px; background:var(--muted-foreground); box-shadow:0 0 0 2px transparent; }
 .velvet-relay-led-online .velvet-relay-led-dot { background:#22c55e; box-shadow:0 0 6px #22c55e; }
-.velvet-relay-led-slow .velvet-relay-led-dot { background:#f59e0b; box-shadow:0 0 6px #f59e0b; }
+.velvet-relay-led-degraded .velvet-relay-led-dot { background:#f59e0b; box-shadow:0 0 6px #f59e0b; }
 .velvet-relay-led-offline .velvet-relay-led-dot { background:#ef4444; box-shadow:0 0 6px #ef4444; }
 .velvet-relay-led-checking .velvet-relay-led-dot { background:transparent; border:1.5px solid var(--muted-foreground); }
 .velvet-relay-led-online .velvet-relay-led-label { color:var(--foreground); }

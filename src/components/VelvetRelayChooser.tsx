@@ -38,7 +38,7 @@ function RelayLed({ health }: { health: RelayHealth | undefined }) {
   const status = health?.status ?? 'checking';
   const label = healthLabel(health);
   return (
-    <span className={`velvet-relay-led velvet-relay-led-${status}`} role="status" aria-label={`Relay status: ${label}`}>
+    <span className={`velvet-relay-led velvet-relay-led-${status}`}>
       <span className="velvet-relay-led-dot" aria-hidden="true" />
       <span className="velvet-relay-led-label">{label}</span>
     </span>
