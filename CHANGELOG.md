@@ -12,6 +12,7 @@ Dates are when the change landed in git.
 - **Browser extension login** was removed from the account menu. It remains available in the login flow.
 
 ### Added
+- **Guidelines page** at `/guidelines`, linked from the home page's "Read our guidelines", the footer, the sidebar, and the mobile menu. It covers consent and age, labeling, paid content, respect, and removing content.
 - **Remove photos and videos from Velvet.** Creators can remove a gallery item from their profile and the feed. The original Nostr event is not deleted, and other apps may still show it.
 
 ### Changed

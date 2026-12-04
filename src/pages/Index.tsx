@@ -87,9 +87,9 @@ const Index = () => {
           <div className="sidebar-divider" />
           <div className="sidebar-label">YOUR SPACE</div>
           <Link className="nav-link" to={user ? `/${nip19.npubEncode(user.pubkey)}` : '/creators'} onClick={() => setMobileNav(false)}><Wallet size={18} /> {user ? 'My profile' : 'Creator directory'} <ArrowRight className="nav-trailing" size={14} /></Link>
-          <a href="#safety" className="nav-link" onClick={() => setMobileNav(false)}><ShieldCheck size={18} /> Safety & privacy</a>
+          <Link to="/guidelines" className="nav-link" onClick={() => setMobileNav(false)}><ShieldCheck size={18} /> Safety & privacy</Link>
           <div className="sidebar-promo" id="creator-tools"><div className="promo-icon"><LockKeyhole size={17} /></div><h3>Your work. Your keys.</h3><p>Public by default—share thoughtfully and keep control of your identity.</p><Link className="promo-action" to={user ? `/${nip19.npubEncode(user.pubkey)}` : '/creators'}>OPEN CREATOR PROFILE <ArrowRight size={13} /></Link></div>
-          <div className="sidebar-bottom">{!user && <span className="sidebar-signin-hint">Sign in to create a profile</span>}<a href="#safety"><ShieldCheck size={16} /> Community guidelines</a><a href="https://shakespeare.diy" target="_blank" rel="noreferrer">Vibed with Shakespeare</a><span>© 2026 Velvet · Built on Nostr</span></div>
+          <div className="sidebar-bottom">{!user && <span className="sidebar-signin-hint">Sign in to create a profile</span>}<Link to="/guidelines"><ShieldCheck size={16} /> Community guidelines</Link><a href="https://shakespeare.diy" target="_blank" rel="noreferrer">Vibed with Shakespeare</a><span>© 2026 Velvet · Built on Nostr</span></div>
         </aside>
 
         <main className="main-column" id="feed">
@@ -106,8 +106,8 @@ const Index = () => {
 
         <aside className="right-sidebar">
           <section className="side-card community-card" id="community"><div className="side-card-title"><div><span className="eyebrow">A BETTER KIND OF SOCIAL</span><h3>Built for creators.</h3></div><ArrowDownRight size={19} /></div><p>Velvet brings independent adult creators together on an open, people-powered network.</p><Link className="side-link" to="/creators">Meet opt-in creators <ArrowRight size={14} /></Link></section>
-          <section className="side-card guide-card" id="safety"><div className="guide-heading"><div className="guide-symbol"><ShieldCheck size={17} /></div><span className="eyebrow">YOUR SAFETY MATTERS</span></div><h3>Good boundaries.<br />Better community.</h3><p>Every Velvet post is marked 18+. Media is blurred until you choose to view it. Creators decide what they share.</p><a href="#community" className="side-link">Read our guidelines <ArrowRight size={14} /></a></section>
-          <footer className="right-footer"><a href="#community">About</a><a href="#safety">Privacy</a><a href="#safety">Guidelines</a><span>Independent by nature. <span className="purple-dot">●</span></span></footer>
+          <section className="side-card guide-card" id="safety"><div className="guide-heading"><div className="guide-symbol"><ShieldCheck size={17} /></div><span className="eyebrow">YOUR SAFETY MATTERS</span></div><h3>Good boundaries.<br />Better community.</h3><p>Every Velvet post is marked 18+. Media is blurred until you choose to view it. Creators decide what they share.</p><Link to="/guidelines" className="side-link">Read our guidelines <ArrowRight size={14} /></Link></section>
+          <footer className="right-footer"><a href="#community">About</a><a href="#safety">Privacy</a><Link to="/guidelines">Guidelines</Link><span>Independent by nature. <span className="purple-dot">●</span></span></footer>
         </aside>
       </div>
     </div>
