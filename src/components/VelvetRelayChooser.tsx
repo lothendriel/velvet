@@ -1,7 +1,9 @@
 import { Globe, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAppContext } from '@/hooks/useAppContext';
+import { useRelayHealth } from '@/hooks/useRelayHealth';
 import { useToast } from '@/hooks/useToast';
+import { healthLabel, type RelayHealth } from '@/lib/relayHealth';
 import {
   applyVelvetOverrides,
   normalizeRelayKey,
@@ -29,6 +31,21 @@ function publishedMode(relay: PublishedRelay): VelvetRelayMode {
 }
 
 /**
+ * Status light for one relay. Colour is paired with a text label, so the state is
+ * readable without colour. Checking shows a neutral light.
+ */
+function RelayLed({ health }: { health: RelayHealth | undefined }) {
+  const status = health?.status ?? 'checking';
+  const label = healthLabel(health);
+  return (
+    <span className={`velvet-relay-led velvet-relay-led-${status}`} role="status" aria-label={`Relay status: ${label}`}>
+      <span className="velvet-relay-led-dot" aria-hidden="true" />
+      <span className="velvet-relay-led-label">{label}</span>
+    </span>
+  );
+}
+
+/**
  * Lets the user choose which of their published relays Velvet uses on this device,
  * and whether to read, write, or both. Changes are local to Velvet. This component
  * never publishes a NIP-65 (kind 10002) event and never changes the Nostr relay list.
@@ -41,6 +58,10 @@ export function VelvetRelayChooser({ published }: { published: PublishedRelay[] 
   // Relays from the user's list that Velvet actually uses right now, after choices.
   const effective = applyVelvetOverrides(published, overrides);
   const effectiveKeys = new Set(effective.map((relay) => normalizeRelayKey(relay.url)));
+
+  // Health is checked for every published relay, including excluded ones, so the user can see
+  // whether a relay is worth including again.
+  const health = useRelayHealth(published.map((relay) => relay.url));
 
   const update = (url: string, change: Parameters<typeof setRelayOverride>[2]) => {
     updateConfig((current) => ({
@@ -82,6 +103,7 @@ export function VelvetRelayChooser({ published }: { published: PublishedRelay[] 
               <div className="velvet-relay-main">
                 <Globe size={14} aria-hidden="true" />
                 <span className="velvet-relay-url">{relay.url}</span>
+                <RelayLed health={health[relay.url]} />
                 <span className="velvet-relay-status">{!included ? 'Excluded' : inUse ? 'In use' : 'Not in use'}</span>
               </div>
               <div className="velvet-relay-controls">

@@ -654,3 +654,16 @@
 .velvet-relay-mode select { padding:6px 8px; border:1px solid var(--border); border-radius:6px; background:transparent; color:var(--foreground); font:inherit; font-size:12px; }
 .velvet-relay-mode select:disabled { opacity:0.5; }
 .velvet-relay-include input:focus-visible,.velvet-relay-mode select:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
+
+/* Relay health LEDs */
+.velvet-relay-led { display:inline-flex; align-items:center; gap:6px; font-size:11px; color:var(--muted-foreground); white-space:nowrap; }
+.velvet-relay-led-dot { width:9px; height:9px; border-radius:999px; background:var(--muted-foreground); box-shadow:0 0 0 2px transparent; }
+.velvet-relay-led-online .velvet-relay-led-dot { background:#22c55e; box-shadow:0 0 6px #22c55e; }
+.velvet-relay-led-slow .velvet-relay-led-dot { background:#f59e0b; box-shadow:0 0 6px #f59e0b; }
+.velvet-relay-led-offline .velvet-relay-led-dot { background:#ef4444; box-shadow:0 0 6px #ef4444; }
+.velvet-relay-led-checking .velvet-relay-led-dot { background:transparent; border:1.5px solid var(--muted-foreground); }
+.velvet-relay-led-online .velvet-relay-led-label { color:var(--foreground); }
+@media (prefers-reduced-motion: no-preference) {
+  .velvet-relay-led-checking .velvet-relay-led-dot { animation: velvet-led-pulse 1.2s ease-in-out infinite; }
+}
+@keyframes velvet-led-pulse { 0%,100% { opacity:0.35; } 50% { opacity:1; } }
