@@ -16,7 +16,7 @@ import { applyVelvetOverrides } from '@/lib/velvetRelays';
 import { prepareProfileInvoice, payWithWebLN } from '@/lib/velvetPayment';
 import { useFanBlock, useMessagePrice, useSendMessage, useSetMessagePrice } from '@/hooks/useVelvetMessages';
 import { authorServicePubkey } from '@/components/VelvetUnlock';
-import { MAX_MESSAGE_PRICE_SATS, MESSAGE_BLOCK_SIZE, MESSAGE_WINDOW_DAYS, VELVET_PURPOSE_MESSAGE, messageFeeFan } from '@/lib/velvetMessages';
+import { MAX_MESSAGE_PRICE_SATS, MESSAGE_BLOCK_SIZE, MESSAGE_WINDOW_DAYS, VELVET_PURPOSE_MESSAGE, receiptPaysMessageFee } from '@/lib/velvetMessages';
 
 /** How long to wait for the fee receipt after an invoice is shown. */
 const RECEIPT_WAIT_MS = 3 * 60 * 1000;
