@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { EyeOff, ShieldCheck } from 'lucide-react';
+import { EyeOff, ShieldCheck, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useSeoMeta } from '@unhead/react';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
@@ -56,7 +56,7 @@ export function ModerationPage() {
       return takeModerationAction(user.signer, input);
     },
     onSuccess: async (_data, input) => {
-      setMessage(input.action === 'dismiss_report' ? 'Report dismissed.' : input.action.startsWith('unhide') ? 'Restored.' : 'Saved.');
+      setMessage(input.action === 'dismiss_report' ? 'Report dismissed.' : input.action === 'delete_post' ? 'Post deleted permanently.' : input.action.startsWith('unhide') ? 'Restored.' : 'Saved.');
       await queryClient.invalidateQueries({ queryKey: ['velvet-moderation-queue'] });
       await queryClient.invalidateQueries({ queryKey: ['velvet-moderation-hidden'] });
       await queryClient.invalidateQueries({ queryKey: ['velvet-hidden'] });
@@ -108,6 +108,12 @@ export function ModerationPage() {
     onError: (error) => setMessage(error.message),
   });
 
+  // Permanent deletion cannot be undone, so it always asks first.
+  const confirmDelete = (targetRef: string, reportId?: string) => {
+    if (!window.confirm('Delete this post permanently? It will stay hidden from Velvet and cannot be restored. The original Nostr event is not deleted.')) return;
+    act.mutate({ action: 'delete_post', targetRef, reportId });
+  };
+
   const isHiddenPost = (ref: string) => hidden.data?.posts.has(ref) ?? false;
   const isHiddenProfile = (pubkey: string) => hidden.data?.profiles.has(pubkey) ?? false;
 
@@ -130,6 +136,9 @@ export function ModerationPage() {
             <Button variant="outline" disabled={act.isPending} onClick={() => act.mutate({ action: unhideAction, targetRef: report.target_ref, reportId: report.id })}>Unhide and close report</Button>
           ) : (
             <Button disabled={act.isPending} onClick={() => act.mutate({ action: hideAction, targetRef: report.target_ref, reportId: report.id })}><EyeOff size={14} /> Hide {isPost ? 'post' : 'profile'}</Button>
+          )}
+          {isPost && (
+            <Button variant="destructive" disabled={act.isPending} onClick={() => confirmDelete(report.target_ref, report.id)}><Trash2 size={14} /> Delete permanently</Button>
           )}
           <Button variant="outline" disabled={act.isPending} onClick={() => act.mutate({ action: 'dismiss_report', reportId: report.id })}>Dismiss report</Button>
         </div>
@@ -172,6 +181,7 @@ export function ModerationPage() {
                   {item.reason && <p className="moderation-details">{item.reason}</p>}
                   <div className="moderation-actions">
                     <Button variant="outline" disabled={act.isPending} onClick={() => act.mutate({ action: unhideAction, targetRef: item.target_ref })}>Unhide</Button>
+                    {isPost && <Button variant="destructive" disabled={act.isPending} onClick={() => confirmDelete(item.target_ref)}><Trash2 size={14} /> Delete permanently</Button>}
                   </div>
                 </li>
               );

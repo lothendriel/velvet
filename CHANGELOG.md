@@ -12,6 +12,7 @@ Dates are when the change landed in git.
 - **Browser extension login** was removed from the account menu. It remains available in the login flow.
 
 ### Added
+- **Delete posts permanently.** Moderators can delete a reported post for good from the report queue or the Hidden items list. A deleted post stays hidden from Velvet and cannot be restored. The Worker needs migration `003_permanent_delete.sql` and a redeploy.
 - **Hidden items list.** `/moderation` shows every hidden post and profile, including ones whose reports were already closed, with an Unhide button. Backed by a new moderator-only `GET /api/moderation/hidden`. The Worker needs redeploying for this to appear.
 
 ### Fixed

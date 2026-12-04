@@ -132,7 +132,7 @@ export function fetchReportQueue(signer: NostrSigner): Promise<{ reports: Modera
   return request(signer, 'GET', '/api/moderation/queue');
 }
 
-export type ModerationAction = 'hide_post' | 'unhide_post' | 'hide_profile' | 'unhide_profile' | 'dismiss_report';
+export type ModerationAction = 'hide_post' | 'unhide_post' | 'hide_profile' | 'unhide_profile' | 'dismiss_report' | 'delete_post';
 
 export function takeModerationAction(signer: NostrSigner, input: { action: ModerationAction; targetRef?: string; reportId?: string; note?: string }) {
   return request<{ ok: boolean }>(signer, 'POST', '/api/moderation/actions', input);

@@ -41,7 +41,7 @@ interface NostrEvent {
 }
 
 const REPORT_REASONS = ['minors', 'non_consensual', 'illegal', 'harassment', 'spam', 'impersonation', 'other'] as const;
-const ACTIONS = ['hide_post', 'unhide_post', 'hide_profile', 'unhide_profile', 'dismiss_report'] as const;
+const ACTIONS = ['hide_post', 'unhide_post', 'hide_profile', 'unhide_profile', 'dismiss_report', 'delete_post'] as const;
 /** Auth events must be fresh. This limits replay. */
 const AUTH_WINDOW_SECONDS = 60;
 const MAX_BODY_BYTES = 8_000;
@@ -185,24 +185,34 @@ async function moderate(request: Request, env: Env, origin: string, url: URL): P
     return json({ error: 'Invalid target.' }, 400, origin);
   }
 
+  // A permanently deleted post can never be restored. Refuse to unhide it.
+  if (action === 'unhide_post' || action === 'unhide_profile') {
+    const existing = await env.DB.prepare('SELECT deleted FROM hidden WHERE target_ref = ?').bind(targetRef).first<{ deleted: number }>();
+    if (existing?.deleted) return json({ error: 'This post was permanently deleted and cannot be restored.' }, 409, origin);
+  }
+
   const now = Math.floor(Date.now() / 1000);
   const statements: D1PreparedStatement[] = [];
   statements.push(env.DB.prepare('INSERT INTO actions (id, moderator, action, target_ref, report_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .bind(randomId(), moderator, action, isDismiss ? (targetRef || '') : targetRef, reportId, note, now));
 
   if (action === 'hide_post' || action === 'hide_profile') {
-    statements.push(env.DB.prepare('INSERT INTO hidden (target_ref, target_type, hidden_by, reason, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(target_ref) DO UPDATE SET hidden_by = excluded.hidden_by, reason = excluded.reason, created_at = excluded.created_at')
+    statements.push(env.DB.prepare('INSERT INTO hidden (target_ref, target_type, hidden_by, reason, created_at, deleted) VALUES (?, ?, ?, ?, ?, 0) ON CONFLICT(target_ref) DO UPDATE SET hidden_by = excluded.hidden_by, reason = excluded.reason, created_at = excluded.created_at WHERE hidden.deleted = 0')
       .bind(targetRef, isPostAction ? 'post' : 'profile', moderator, note, now));
+  } else if (action === 'delete_post') {
+    // Deleted posts stay hidden from every feed, and the deleted flag blocks any later unhide.
+    statements.push(env.DB.prepare('INSERT INTO hidden (target_ref, target_type, hidden_by, reason, created_at, deleted) VALUES (?, ?, ?, ?, ?, 1) ON CONFLICT(target_ref) DO UPDATE SET deleted = 1, hidden_by = excluded.hidden_by, reason = excluded.reason, created_at = excluded.created_at')
+      .bind(targetRef, 'post', moderator, note, now));
   } else if (action === 'unhide_post' || action === 'unhide_profile') {
-    statements.push(env.DB.prepare('DELETE FROM hidden WHERE target_ref = ?').bind(targetRef));
+    statements.push(env.DB.prepare('DELETE FROM hidden WHERE target_ref = ? AND deleted = 0').bind(targetRef));
   }
 
   if (reportId) {
     statements.push(env.DB.prepare('UPDATE reports SET status = ? WHERE id = ? AND status = ?')
       .bind(isDismiss ? 'dismissed' : 'actioned', reportId, 'open'));
   }
-  // Closing every open report for the same target when a post or profile is hidden.
-  if (action === 'hide_post' || action === 'hide_profile') {
+  // Closing every open report for the same target when a post or profile is hidden or deleted.
+  if (action === 'hide_post' || action === 'hide_profile' || action === 'delete_post') {
     statements.push(env.DB.prepare('UPDATE reports SET status = ? WHERE target_ref = ? AND status = ?').bind('actioned', targetRef, 'open'));
   }
 
@@ -282,7 +292,8 @@ async function decideApplication(request: Request, env: Env, origin: string, url
 async function hiddenQueue(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
   const moderator = await authenticate(request, url);
   if (!moderators(env).has(moderator)) return json({ error: 'Moderators only.' }, 403, origin);
-  const rows = await env.DB.prepare('SELECT target_ref, target_type, hidden_by, reason, created_at FROM hidden ORDER BY created_at DESC LIMIT 500').all();
+  // Permanently deleted items are excluded, since they cannot be restored.
+  const rows = await env.DB.prepare('SELECT target_ref, target_type, hidden_by, reason, created_at FROM hidden WHERE deleted = 0 ORDER BY created_at DESC LIMIT 500').all();
   return json({ hidden: rows.results }, 200, origin);
 }
 

@@ -19,7 +19,7 @@ CREATE INDEX IF NOT EXISTS reports_target ON reports (target_ref);
 CREATE TABLE IF NOT EXISTS actions (
   id TEXT PRIMARY KEY,
   moderator TEXT NOT NULL,             -- moderator pubkey (hex)
-  action TEXT NOT NULL CHECK (action IN ('hide_post', 'unhide_post', 'hide_profile', 'unhide_profile', 'dismiss_report', 'approve_creator', 'reject_creator')),
+  action TEXT NOT NULL CHECK (action IN ('hide_post', 'unhide_post', 'hide_profile', 'unhide_profile', 'dismiss_report', 'approve_creator', 'reject_creator', 'delete_post')),
   target_ref TEXT NOT NULL,            -- post address or creator pubkey
   report_id TEXT,                      -- optional report this action resolves
   note TEXT NOT NULL DEFAULT '',
@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS hidden (
   target_type TEXT NOT NULL CHECK (target_type IN ('post', 'profile')),
   hidden_by TEXT NOT NULL,
   reason TEXT NOT NULL DEFAULT '',
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0   -- 1 = permanently deleted; can never be unhidden
 );
 
 -- Creator applications. A user applies by opting in; a moderator approves or rejects.
