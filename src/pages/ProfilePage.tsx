@@ -10,7 +10,7 @@ import { useAuthor } from '@/hooks/useAuthor';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useAppContext } from '@/hooks/useAppContext';
 import { useNostrPublish } from '@/hooks/useNostrPublish';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { ProfileAvatar } from '@/components/ProfileAvatar';
 import { VelvetPostsSection } from '@/components/VelvetPosts';
 
 import { CREATOR_LIST, listIsSelfDeclared } from '@/lib/velvetCreator';
@@ -74,7 +74,7 @@ function FavoriteCard({ pubkey, event }: { pubkey: string; event: NostrEvent | u
       // Render the abbreviated pubkey when profile metadata is invalid.
     }
   }
-  return <Link className="favorite-card" to={`/${nip19.npubEncode(pubkey)}`}><Avatar className="favorite-avatar"><AvatarImage src={picture} alt="" referrerPolicy="no-referrer" /><AvatarFallback>{name.slice(0, 1).toUpperCase()}</AvatarFallback></Avatar><span><strong>{name}</strong><small>Creator profile</small></span><ArrowRight size={15} /></Link>;
+  return <Link className="favorite-card" to={`/${nip19.npubEncode(pubkey)}`}><ProfileAvatar className="favorite-avatar" src={picture} name={name} /><span><strong>{name}</strong><small>Creator profile</small></span><ArrowRight size={15} /></Link>;
 }
 
 function ProfileShell({ children }: { children: React.ReactNode }) {
@@ -272,7 +272,7 @@ export function ProfilePage({ pubkey }: ProfilePageProps) {
       <section className={`profile-hero ${isCreator ? 'profile-hero-creator' : ''}`}>
         {metadata?.banner?.startsWith('https://') ? <img className="profile-cover" src={metadata.banner} alt="" referrerPolicy="no-referrer" /> : <div className="profile-cover profile-cover-fallback"><span>v.</span></div>}
         <div className="profile-identity-row">
-          <Avatar className="profile-avatar"><AvatarImage src={metadata?.picture?.startsWith('https://') ? metadata.picture : undefined} alt="" referrerPolicy="no-referrer" /><AvatarFallback>{displayName.slice(0, 1).toUpperCase()}</AvatarFallback></Avatar>
+          <ProfileAvatar className="profile-avatar" src={metadata?.picture} name={displayName} />
           <div className="profile-actions">
             {isCreator && <span className="creator-label"><BadgeCheck size={14} /> Adult creator · self-identified</span>}
             {!isOwnProfile && user && <ReportButton targetType="profile" targetRef={pubkey} className="secondary-button" />}

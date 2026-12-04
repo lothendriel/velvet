@@ -9,7 +9,7 @@ import { useToast } from '@/hooks/useToast';
 import { useVelvetInbox, useSendMessage, type Thread } from '@/hooks/useVelvetMessages';
 import { useApprovedCreators } from '@/hooks/useApprovedCreators';
 import { MessageCreatorPanel } from '@/components/VelvetMessages';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { ProfileAvatar } from '@/components/ProfileAvatar';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import type { ChatRumor } from '@/lib/velvetMessages';
@@ -110,7 +110,7 @@ function PeerName({ pubkey }: { pubkey: string }) {
   const picture = data?.metadata?.picture?.startsWith('https://') ? data.metadata.picture : undefined;
   return (
     <span className="flex items-center gap-2 truncate">
-      <Avatar className="h-6 w-6"><AvatarImage src={picture} alt="" referrerPolicy="no-referrer" /><AvatarFallback>{name.slice(0, 1).toUpperCase()}</AvatarFallback></Avatar>
+      <ProfileAvatar className="h-6 w-6" src={picture} name={name} />
       <span className="truncate">{name}</span>
     </span>
   );

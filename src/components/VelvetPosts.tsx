@@ -10,7 +10,7 @@ import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useNostrPublish } from '@/hooks/useNostrPublish';
 import { useUploadFile } from '@/hooks/useUploadFile';
 import { useInvalidateReactions, useVelvetReactions } from '@/hooks/useVelvetReactions';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { ProfileAvatar } from '@/components/ProfileAvatar';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -357,7 +357,7 @@ export function VelvetPostCard({ post, showAuthor = false }: { post: VelvetPost;
     <article className="creator-post-card velvet-post-card">
       {showAuthor && (
         <div className="velvet-post-author">
-          <Avatar className="velvet-post-avatar"><AvatarImage src={authorPicture} alt="" referrerPolicy="no-referrer" /><AvatarFallback>{authorName.slice(0, 1).toUpperCase()}</AvatarFallback></Avatar>
+          <ProfileAvatar className="velvet-post-avatar" src={authorPicture} name={authorName} />
           <Link to={`/${npub}`}><strong>{authorName}</strong></Link>
         </div>
       )}

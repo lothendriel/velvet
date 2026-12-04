@@ -1,4 +1,4 @@
-import { ChevronDown, LogOut, Settings, ShieldCheck, UserIcon, UserPlus } from 'lucide-react';
+import { ChevronDown, LogOut, Settings, ShieldCheck, UserPlus } from 'lucide-react';
 import { useIsModerator } from '@/hooks/useIsModerator';
 import { Link } from 'react-router-dom';
 import { nip19 } from 'nostr-tools';
@@ -9,7 +9,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu.tsx';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar.tsx';
+import { ProfileAvatar } from '@/components/ProfileAvatar';
 import { Skeleton } from '@/components/ui/skeleton.tsx';
 import { useLoggedInAccounts, type Account } from '@/hooks/useLoggedInAccounts';
 
@@ -35,38 +35,22 @@ export function AccountSwitcher({ onAddAccountClick }: AccountSwitcherProps) {
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <button className='flex items-center gap-2 h-10 p-1 pr-2.5 rounded-full hover:bg-accent transition-all text-foreground'>
-          <Avatar className='w-8 h-8'>
-            <AvatarImage
-              src={currentUser.metadata.picture}
-              alt={isCurrentUserPending ? '' : getDisplayName(currentUser)}
-            />
-            <AvatarFallback>
-              {isCurrentUserPending ? (
-                <Skeleton className='size-full rounded-full' />
-              ) : (
-                getDisplayName(currentUser).charAt(0)
-              )}
-            </AvatarFallback>
-          </Avatar>
+          {isCurrentUserPending ? (
+            <Skeleton className='size-8 rounded-full' />
+          ) : (
+            <ProfileAvatar className='w-8 h-8' src={currentUser.metadata.picture} name={getDisplayName(currentUser)} />
+          )}
           <ChevronDown className='w-4 h-4 text-muted-foreground' />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent className='w-56 p-2 animate-scale-in'>
         <DropdownMenuItem asChild className='flex items-center gap-2 cursor-pointer p-2 rounded-md'>
           <Link to={`/${nip19.npubEncode(currentUser.pubkey)}`}>
-            <Avatar className='w-8 h-8'>
-              <AvatarImage
-                src={currentUser.metadata.picture}
-                alt={isCurrentUserPending ? '' : getDisplayName(currentUser)}
-              />
-              <AvatarFallback>
-                {isCurrentUserPending ? (
-                  <Skeleton className='size-full rounded-full' />
-                ) : (
-                  getDisplayName(currentUser)?.charAt(0) || <UserIcon />
-                )}
-              </AvatarFallback>
-            </Avatar>
+            {isCurrentUserPending ? (
+              <Skeleton className='size-8 rounded-full' />
+            ) : (
+              <ProfileAvatar className='w-8 h-8' src={currentUser.metadata.picture} name={getDisplayName(currentUser)} />
+            )}
             <div className='flex-1 truncate'>
               {isCurrentUserPending ? (
                 <Skeleton className='h-4 w-24' />
@@ -84,19 +68,11 @@ export function AccountSwitcher({ onAddAccountClick }: AccountSwitcherProps) {
               onClick={() => setLogin(user.id)}
               className='flex items-center gap-2 cursor-pointer p-2 rounded-md'
             >
-              <Avatar className='w-8 h-8'>
-                <AvatarImage
-                  src={user.metadata.picture}
-                  alt={isPending ? '' : getDisplayName(user)}
-                />
-                <AvatarFallback>
-                  {isPending ? (
-                    <Skeleton className='size-full rounded-full' />
-                  ) : (
-                    getDisplayName(user)?.charAt(0) || <UserIcon />
-                  )}
-                </AvatarFallback>
-              </Avatar>
+              {isPending ? (
+                <Skeleton className='size-8 rounded-full' />
+              ) : (
+                <ProfileAvatar className='w-8 h-8' src={user.metadata.picture} name={getDisplayName(user)} />
+              )}
               <div className='flex-1 truncate'>
                 {isPending ? (
                   <Skeleton className='h-4 w-24' />

@@ -5,7 +5,7 @@ import { ArrowRight, BadgeCheck, ShieldCheck, Users } from 'lucide-react';
 import { nip19 } from 'nostr-tools';
 import { Link } from 'react-router-dom';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { ProfileAvatar } from '@/components/ProfileAvatar';
 import { useVelvetHidden } from '@/hooks/useVelvetHidden';
 import { useApprovedCreators } from '@/hooks/useApprovedCreators';
 
@@ -61,7 +61,7 @@ export function CreatorDirectoryPage() {
           const name = typeof nameValue === 'string' ? nameValue : `${pubkey.slice(0, 6)}…${pubkey.slice(-4)}`;
           const about = typeof profile.about === 'string' ? profile.about : '';
           const picture = typeof profile.picture === 'string' && profile.picture.startsWith('https://') ? profile.picture : undefined;
-          return <Link className="public-creator-card" key={pubkey} to={`/${nip19.npubEncode(pubkey)}`}><Avatar className="public-creator-avatar"><AvatarImage src={picture} alt="" referrerPolicy="no-referrer" /><AvatarFallback>{name.slice(0, 1).toUpperCase()}</AvatarFallback></Avatar><span className="public-creator-copy"><strong>{name}</strong><small>{about || `npub:${pubkey.slice(0, 8)}…`}</small></span><span className="self-identified-badge"><BadgeCheck size={11} /> Self-identified</span><ArrowRight className="directory-card-arrow" size={16} /></Link>;
+          return <Link className="public-creator-card" key={pubkey} to={`/${nip19.npubEncode(pubkey)}`}><ProfileAvatar className="public-creator-avatar" src={picture} name={name} /><span className="public-creator-copy"><strong>{name}</strong><small>{about || `npub:${pubkey.slice(0, 8)}…`}</small></span><span className="self-identified-badge"><BadgeCheck size={11} /> Self-identified</span><ArrowRight className="directory-card-arrow" size={16} /></Link>;
         })}</div> : <div className="profile-empty"><Users size={20} /><strong>No one has opted in yet</strong><span>Creators can opt in from their own Velvet profile.</span></div>}
         <div className="profile-disclaimer"><ShieldCheck size={15} /><span>This directory is discovery only. Listings are self-asserted—not age verification, identity verification, or endorsement. Favorites are managed on creator profiles and are public Nostr lists.</span></div>
       </div>
