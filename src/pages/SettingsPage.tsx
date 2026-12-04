@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
 import { useSeoMeta } from '@unhead/react';
-import { ArrowLeft, Globe, Moon, Sun } from 'lucide-react';
+import { ArrowLeft, Globe, Moon, Sun, Wallet } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { BlossomServerEditor } from '@/components/BlossomServerEditor';
 import { VelvetRelayChooser } from '@/components/VelvetRelayChooser';
+import { WalletPanel } from '@/components/WalletModal';
 import { useAppContext } from '@/hooks/useAppContext';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useTheme } from '@/hooks/useTheme';
@@ -72,6 +73,15 @@ export function SettingsPage() {
               </div>
               <p className="velvet-composer-note">These are the relays you published on Nostr (NIP-65). Choosing relays below changes only what Velvet uses. Your Nostr relay list stays the same.</p>
               <VelvetRelayChooser published={publishedRelays} />
+            </section>
+
+            <section className="profile-section" aria-labelledby="settings-wallet-title">
+              <div className="profile-section-heading">
+                <div><span className="eyebrow">PAYMENTS</span><h2 id="settings-wallet-title">Wallet settings</h2></div>
+                <Wallet size={16} aria-hidden="true" />
+              </div>
+              <p className="velvet-composer-note">Connect a lightning wallet to send zaps.</p>
+              <WalletPanel />
             </section>
 
             {isCreator && (

@@ -8,7 +8,6 @@ import {
 } from 'lucide-react';
 import { LoginArea } from '@/components/auth/LoginArea';
 import { useVelvetFeed, VelvetPostCard } from '@/components/VelvetPosts';
-import { WalletModal } from '@/components/WalletModal';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useTheme } from '@/hooks/useTheme';
 import type { VelvetPost } from '@/lib/velvetPosts';
@@ -88,7 +87,7 @@ const Index = () => {
         <button className="icon-button mobile-menu" aria-label="Open menu" onClick={() => setMobileNav(!mobileNav)}>{mobileNav ? <X size={20} /> : <Menu size={20} />}</button>
         <a href="/" className="brand-lockup"><span className="brand-mark">v.</span><span>velvet<span className="brand-dot">.</span></span></a>
         <div className="top-search"><Search size={17} /><input aria-label="Search Velvet" placeholder="Search creator posts…" value={search} onChange={(event) => setSearch(event.target.value)} /><kbd>⌘ K</kbd></div>
-        <div className="top-actions"><VelvetThemeToggle theme={theme} setTheme={setTheme} />{user && <WalletModal />}<button className="icon-button" aria-label="Notifications"><Bell size={19} /><i /></button><LoginArea className="login-area" /></div>
+        <div className="top-actions"><VelvetThemeToggle theme={theme} setTheme={setTheme} /><button className="icon-button" aria-label="Notifications"><Bell size={19} /><i /></button><LoginArea className="login-area" /></div>
       </header>
 
       <div className="app-layout">

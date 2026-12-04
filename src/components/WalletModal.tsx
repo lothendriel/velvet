@@ -37,7 +37,7 @@ interface WalletModalProps {
 }
 
 // Extracted AddWalletContent to prevent re-renders
-const AddWalletContent = ({ alias, setAlias, connectionUri, setConnectionUri, ref }: {
+export const AddWalletContent = ({ alias, setAlias, connectionUri, setConnectionUri, ref }: {
   alias: string;
   setAlias: (value: string) => void;
   connectionUri: string;
@@ -68,7 +68,7 @@ const AddWalletContent = ({ alias, setAlias, connectionUri, setConnectionUri, re
 );
 
 // Extracted WalletContent to prevent re-renders
-const WalletContent = ({
+export const WalletContent = ({
   webln,
   hasNWC,
   connections,
@@ -204,6 +204,71 @@ const WalletContent = ({
     )}
   </div>
 );
+
+/** Inline wallet management, for use directly on a page (e.g. Settings). */
+export function WalletPanel() {
+  const [addDialogOpen, setAddDialogOpen] = useState(false);
+  const [connectionUri, setConnectionUri] = useState('');
+  const [alias, setAlias] = useState('');
+  const [isConnecting, setIsConnecting] = useState(false);
+
+  const { connections, activeConnection, connectionInfo, addConnection, removeConnection, setActiveConnection } = useNWC();
+  const { webln } = useWallet();
+  const hasNWC = connections.length > 0 && connections.some(c => c.isConnected);
+  const { toast } = useToast();
+
+  const handleAddConnection = async () => {
+    if (!connectionUri.trim()) {
+      toast({ title: 'Connection URI required', description: 'Please enter a valid NWC connection URI.', variant: 'destructive' });
+      return;
+    }
+    setIsConnecting(true);
+    try {
+      const success = await addConnection(connectionUri.trim(), alias.trim() || undefined);
+      if (success) {
+        setConnectionUri('');
+        setAlias('');
+        setAddDialogOpen(false);
+      }
+    } finally {
+      setIsConnecting(false);
+    }
+  };
+
+  const handleSetActive = (connectionString: string) => {
+    setActiveConnection(connectionString);
+    toast({ title: 'Active wallet changed', description: 'The selected wallet is now active for zaps.' });
+  };
+
+  return (
+    <>
+      <WalletContent
+        webln={webln}
+        hasNWC={hasNWC}
+        connections={connections}
+        connectionInfo={connectionInfo}
+        activeConnection={activeConnection}
+        handleSetActive={handleSetActive}
+        handleRemoveConnection={(cs) => removeConnection(cs)}
+        setAddDialogOpen={setAddDialogOpen}
+      />
+      <Dialog open={addDialogOpen} onOpenChange={setAddDialogOpen}>
+        <DialogContent className="sm:max-w-[425px]">
+          <DialogHeader>
+            <DialogTitle>Connect NWC Wallet</DialogTitle>
+            <DialogDescription>Enter your connection string from a compatible wallet.</DialogDescription>
+          </DialogHeader>
+          <AddWalletContent alias={alias} setAlias={setAlias} connectionUri={connectionUri} setConnectionUri={setConnectionUri} />
+          <DialogFooter className="px-4">
+            <Button onClick={handleAddConnection} disabled={isConnecting || !connectionUri.trim()} className="w-full">
+              {isConnecting ? 'Connecting...' : 'Connect'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
 
 export function WalletModal({ children, className }: WalletModalProps) {
   const [open, setOpen] = useState(false);
