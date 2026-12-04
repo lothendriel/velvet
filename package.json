@@ -9,6 +9,8 @@
     "test": "npm i --silent && tsc --noEmit && eslint --cache && vitest run --reporter=dot --silent && vite build -l error && cp dist/index.html dist/404.html && echo 'All tests passed!'"
   },
   "dependencies": {
+    "@getalby/sdk": "^9.0.0",
+    "@noble/hashes": "^2.4.0",
     "@nostrify/nostrify": "^0.55.1",
     "@nostrify/react": "^0.6.8",
     "@radix-ui/react-toast": "^1.2.1",
@@ -49,6 +51,7 @@
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.1",
+    "@webbtc/webln-types": "^3.0.0",
     "eslint": "^10.2.1",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.2",
