@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useToast } from '@/hooks/useToast';
 import { useWallet } from '@/hooks/useWallet';
+import { useNWC } from '@/hooks/useNWCContext';
 import { useNostr } from '@nostrify/react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -23,6 +24,7 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const price = useMessagePrice(pubkey);
   const { nostr } = useNostr();
   const { webln, activeNWC } = useWallet();
+  const { sendPayment: sendNwcPayment } = useNWC();
   const send = useSendMessage();
   const { toast } = useToast();
 
@@ -63,8 +65,19 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
       const lightning = await fetchCreatorLightning(nostr, pubkey);
       const invoice = await prepareMessageInvoice({ lud16: lightning.lud16, lud06: lightning.lud06, amountSats: priceSats });
 
-      // Pay from a connected wallet when one is available. The wallet returns the preimage, which is the proof.
-      const result = (activeNWC || webln) ? await payWithWebLN(webln, invoice.invoice).catch(() => undefined) : undefined;
+      // Pay from a wallet Velvet is connected to. Both return the preimage, which is the proof.
+      // NWC first (the user's own connection), then WebLN. The NWC call checks the invoice amount itself.
+      let result: { preimage?: string } | undefined;
+      if (activeNWC?.connectionString && activeNWC.isConnected) {
+        result = await sendNwcPayment(activeNWC, invoice.invoice, priceSats * 1000).catch((error: unknown) => {
+          // Not fatal: the fan can still pay another way and paste the proof.
+          console.warn('Velvet: NWC payment did not return a proof', error);
+          return undefined;
+        });
+      }
+      if (!result?.preimage && webln) {
+        result = await payWithWebLN(webln, invoice.invoice).catch(() => undefined);
+      }
       if (result?.preimage && isValidProof(invoice.paymentHash, result.preimage)) {
         await send(pubkey, body, { invoice: invoice.invoice, paymentHash: invoice.paymentHash, preimage: result.preimage });
         finish();
