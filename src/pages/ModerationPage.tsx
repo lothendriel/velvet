@@ -56,7 +56,7 @@ export function ModerationPage() {
       return takeModerationAction(user.signer, input);
     },
     onSuccess: async (_data, input) => {
-      setMessage(input.action === 'dismiss_report' ? 'Report dismissed.' : input.action === 'delete_post' ? 'Post deleted permanently.' : input.action.startsWith('unhide') ? 'Restored.' : 'Saved.');
+      setMessage(input.action === 'dismiss_report' ? 'Report dismissed.' : input.action === 'delete_post' ? 'Post removed from Velvet. It cannot be restored here. The Nostr event is still on relays.' : input.action.startsWith('unhide') ? 'Restored.' : 'Saved.');
       await queryClient.invalidateQueries({ queryKey: ['velvet-moderation-queue'] });
       await queryClient.invalidateQueries({ queryKey: ['velvet-moderation-hidden'] });
       await queryClient.invalidateQueries({ queryKey: ['velvet-hidden'] });
@@ -108,9 +108,10 @@ export function ModerationPage() {
     onError: (error) => setMessage(error.message),
   });
 
-  // Permanent deletion cannot be undone, so it always asks first.
+  // Removing from Velvet cannot be undone here, so it always asks first. Velvet cannot delete the
+  // Nostr event itself: it stays on relays and in other apps.
   const confirmDelete = (targetRef: string, reportId?: string) => {
-    if (!window.confirm('Delete this post permanently? It will stay hidden from Velvet and cannot be restored. The original Nostr event is not deleted.')) return;
+    if (!window.confirm('Remove this post from Velvet? It will stay hidden from Velvet and cannot be restored from here. The Nostr event itself is not deleted and remains on relays and in other apps.')) return;
     act.mutate({ action: 'delete_post', targetRef, reportId });
   };
 
@@ -138,7 +139,7 @@ export function ModerationPage() {
             <Button disabled={act.isPending} onClick={() => act.mutate({ action: hideAction, targetRef: report.target_ref, reportId: report.id })}><EyeOff size={14} /> Hide {isPost ? 'post' : 'profile'}</Button>
           )}
           {isPost && (
-            <Button variant="destructive" disabled={act.isPending} onClick={() => confirmDelete(report.target_ref, report.id)}><Trash2 size={14} /> Delete permanently</Button>
+            <Button variant="destructive" disabled={act.isPending} onClick={() => confirmDelete(report.target_ref, report.id)}><Trash2 size={14} /> Remove from Velvet</Button>
           )}
           <Button variant="outline" disabled={act.isPending} onClick={() => act.mutate({ action: 'dismiss_report', reportId: report.id })}>Dismiss report</Button>
         </div>
@@ -152,7 +153,7 @@ export function ModerationPage() {
         <section className="profile-hero guidelines-hero">
           <span className="eyebrow"><ShieldCheck size={13} /> MODERATORS ONLY</span>
           <h1>Report queue</h1>
-          <p>Open reports, newest first. Hiding removes a post or profile from Velvet’s feeds and directory. The original Nostr events are not deleted.</p>
+          <p>Open reports, newest first. Hiding removes a post or profile from Velvet’s feeds and directory. Velvet cannot delete Nostr events: the original events stay on relays and in other apps.</p>
         </section>
         {message && <p className="profile-action-error" role="status">{message}</p>}
         <section className="profile-hero guidelines-hero moderation-section" aria-labelledby="hidden-items-title">
@@ -181,7 +182,7 @@ export function ModerationPage() {
                   {item.reason && <p className="moderation-details">{item.reason}</p>}
                   <div className="moderation-actions">
                     <Button variant="outline" disabled={act.isPending} onClick={() => act.mutate({ action: unhideAction, targetRef: item.target_ref })}>Unhide</Button>
-                    {isPost && <Button variant="destructive" disabled={act.isPending} onClick={() => confirmDelete(item.target_ref)}><Trash2 size={14} /> Delete permanently</Button>}
+                    {isPost && <Button variant="destructive" disabled={act.isPending} onClick={() => confirmDelete(item.target_ref)}><Trash2 size={14} /> Remove from Velvet</Button>}
                   </div>
                 </li>
               );
