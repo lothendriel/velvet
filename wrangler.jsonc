@@ -3,6 +3,9 @@
   "name": "velvet",
   "main": "worker/worker.ts",
   "compatibility_date": "2026-01-01",
+  "routes": [
+    { "pattern": "velvet.studio314.us", "custom_domain": true }
+  ],
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application",
@@ -16,6 +19,6 @@
     }
   ],
   "vars": {
-    "MODERATOR_PUBKEYS": "0155373ac79b7ffb0f586c3e68396f9e82d46f7afe7016d46ed9ca46ba3e1bed",
+    "MODERATOR_PUBKEYS": "0155373ac79b7ffb0f586c3e68396f9e82d46f7afe7016d46ed9ca46ba3e1bed"
   }
 }
