@@ -126,7 +126,7 @@ function UnlockPayment({ target, price, onStart }: { target: NostrEvent; price: 
       </Button>
       {invoice && (
         <div className="velvet-unlock-invoice">
-          <p className="velvet-unlock-hint">Pay this invoice with any Lightning wallet. Access unlocks after payment.</p>
+          <p className="velvet-unlock-hint">Pay this zap invoice with any Lightning wallet. Access unlocks after the zap is confirmed. A plain payment without the zap will not unlock the post.</p>
           {qrUrl && <img src={qrUrl} alt="Lightning invoice QR code" className="velvet-unlock-qr" />}
           <div className="velvet-unlock-invoice-row">
             <code className="velvet-unlock-code">{invoice.slice(0, 24)}…</code>
