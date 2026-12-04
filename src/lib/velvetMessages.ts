@@ -297,6 +297,9 @@ export async function unwrapMessage(signer: NostrSigner, wrap: NostrEvent): Prom
     if (seal.kind !== 13) return undefined;
     const rumor = JSON.parse(await signer.nip44.decrypt(seal.pubkey, seal.content)) as ChatRumor;
     if (rumor.kind !== 14 || rumor.pubkey !== seal.pubkey) return undefined;
+    // The id is what the allocation and the UI key on. The sender controls every field, so recompute it
+    // from the content. A rumor whose claimed id does not match its contents is rejected.
+    if (typeof rumor.id !== 'string' || getEventHash(rumor) !== rumor.id) return undefined;
     // Only messages sent from Velvet. Other apps' direct messages are ignored.
     if (!rumor.tags.some(([n, v]) => n === 'client' && v === VELVET_CLIENT_TAG)) return undefined;
     return rumor;
