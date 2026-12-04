@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Copy, Check, Mail, Send, Loader2 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { fetchCreatorLightning, payWithWebLN, prepareMessageInvoice } from '@/lib/velvetPayment';
 import { useFanBlock, useMessagePrice, useSendMessage, useSetMessagePrice } from '@/hooks/useVelvetMessages';
 import { MAX_MESSAGE_PRICE_SATS, MESSAGE_BLOCK_SIZE, MESSAGE_WINDOW_DAYS, isValidProof } from '@/lib/velvetMessages';
+import { clearPendingPayment, readPendingPayment, writePendingPayment } from '@/lib/velvetPendingPayment';
 
 /**
  * Message box on a creator profile. The text box is always visible. A message in a new block needs a
@@ -45,6 +46,17 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   // Every hook runs before the early return below, so the hook count is the same on every render.
   // The block check is disabled for a logged-out viewer (it needs a user), so this costs nothing.
   const fanBlock = useFanBlock(pubkey, user?.pubkey ?? '', priceSats);
+
+  // Restore a paid message that has not sent yet, so a reload keeps the proof and the retry option.
+  // Only the fan who paid can see it, since the key is scoped to the fan's pubkey.
+  const fanPubkey = user?.pubkey ?? '';
+  useEffect(() => {
+    if (!fanPubkey || fanPubkey === pubkey) return;
+    const saved = readPendingPayment(fanPubkey, pubkey);
+    if (saved) {
+      setPending({ invoice: saved.invoice, paymentHash: saved.paymentHash, verifyUrl: saved.verifyUrl, body: saved.body, amount: saved.amount, preimage: saved.preimage });
+    }
+  }, [fanPubkey, pubkey]);
 
   if (!user || user.pubkey === pubkey) return null;
   // Until the price and the fan's block are both known, the composer cannot decide whether a send is free.
@@ -92,11 +104,15 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
         const proof = { invoice: invoice.invoice, paymentHash: invoice.paymentHash, preimage: result.preimage, verifyUrl: invoice.verifyUrl };
         try {
           await send(pubkey, body, proof);
-        } catch (error) {
+        } catch {
+          // Save before showing anything, so a reload after this point still has the proof.
+          const saved = { ...proof, body, amount: priceSats, savedAt: Date.now() };
+          writePendingPayment(fanPubkey, pubkey, saved);
           setPending({ invoice: proof.invoice, paymentHash: proof.paymentHash, verifyUrl: proof.verifyUrl, body, amount: priceSats, preimage: proof.preimage });
-          toast({ title: 'Payment made, message not sent', description: 'Your payment is saved. Use "Send with this proof" to retry without paying again.', variant: 'destructive' });
+          toast({ title: 'Payment made, message not sent', description: 'Your payment is saved. Use "Retry sending" to send it without paying again.', variant: 'destructive' });
           return;
         }
+        clearPendingPayment(fanPubkey, pubkey);
         finish();
         return;
       }
@@ -127,6 +143,7 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
     setBusy(true);
     try {
       await send(pubkey, pending.body, { invoice: pending.invoice, paymentHash: pending.paymentHash, preimage, verifyUrl: pending.verifyUrl });
+      clearPendingPayment(fanPubkey, pubkey);
       setPending(undefined);
       setPreimageText('');
       setPreimageError('');
@@ -222,7 +239,7 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
             <Button size="sm" onClick={() => void confirmPreimage()} disabled={busy || (!pending.preimage && preimageText.trim() === '')}>
               {busy ? <Loader2 className="spin" size={14} /> : null} {pending.preimage ? 'Retry sending' : 'Send with this proof'}
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => { setPending(undefined); setPreimageText(''); setPreimageError(''); setInvoice(null); setQrUrl(''); }} disabled={busy}>
+            <Button variant="ghost" size="sm" onClick={() => { clearPendingPayment(fanPubkey, pubkey); setPending(undefined); setPreimageText(''); setPreimageError(''); setInvoice(null); setQrUrl(''); }} disabled={busy}>
               {pending.preimage ? 'Discard message' : 'Cancel this message'}
             </Button>
           </div>
