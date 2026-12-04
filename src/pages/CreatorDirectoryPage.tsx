@@ -7,12 +7,14 @@ import { Link } from 'react-router-dom';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useVelvetHidden } from '@/hooks/useVelvetHidden';
+import { useApprovedCreators } from '@/hooks/useApprovedCreators';
 
 const CREATOR_LIST = 'velvet-adult-creators';
 export function CreatorDirectoryPage() {
   const { nostr } = useNostr();
   const { user } = useCurrentUser();
   const hidden = useVelvetHidden();
+  const approved = useApprovedCreators();
   const directoryQuery = useQuery({
     queryKey: ['velvet-public-creators'],
     queryFn: async ({ signal }) => {
@@ -41,7 +43,8 @@ export function CreatorDirectoryPage() {
     staleTime: 60_000,
     retry: 1,
   });
-  const visibleCreators = (directoryQuery.data ?? []).filter(({ pubkey }) => !hidden.data?.profiles.has(pubkey));
+  // Only moderator-approved creators, and not hidden profiles, appear in the directory.
+  const visibleCreators = (directoryQuery.data ?? []).filter(({ pubkey }) => approved.data?.has(pubkey) && !hidden.data?.profiles.has(pubkey));
 
   const parseMetadata = (event: NostrEvent): Record<string, unknown> => {
     try {

@@ -82,3 +82,12 @@ Velvet moderation runs on its own API (`worker/worker.ts`), not on Nostr relays.
 - **Reports** (`POST /api/reports`): any signed-in user. Fields: `targetType` (`post` or `profile`), `targetRef` (post address or pubkey), `reason`, and optional `details`. One open report per reporter and target.
 - **Queue, actions, hidden list:** moderators only (`MODERATOR_PUBKEYS` in `wrangler.jsonc`). `GET /api/hidden` is public and lists hidden posts and profiles.
 - Hiding does not delete Nostr events. It only changes what Velvet shows.
+
+## Creator approval (Worker, not Nostr)
+
+A Nostr creator list (`velvet-adult-creators`) is a self-declaration. Velvet shows a creator publicly only after a moderator approves the application.
+
+- `POST /api/creators/application`: the signed-in user applies. Re-applying after a rejection returns the application to pending.
+- `GET /api/creators/application`: the caller's own status (`none`, `pending`, `approved`, `rejected`).
+- `GET /api/creators/approved`: public list of approved pubkeys. The directory and creator layouts use it.
+- `GET /api/moderation/applications` and `POST /api/moderation/applications`: moderators list pending applications and approve or reject them. Each decision is written to the audit log.

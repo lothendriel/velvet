@@ -69,6 +69,35 @@ export function submitReport(signer: NostrSigner, input: { targetType: 'post' | 
   return request<{ ok: boolean; duplicate?: boolean }>(signer, 'POST', '/api/reports', input);
 }
 
+export type CreatorStatus = 'none' | 'pending' | 'approved' | 'rejected';
+
+export interface CreatorApplication {
+  pubkey: string;
+  status: 'pending' | 'approved' | 'rejected';
+  updated_at: number;
+}
+
+/** Public list of approved creator pubkeys. The directory only shows these. */
+export function fetchApprovedCreators(): Promise<{ pubkeys: string[] }> {
+  return request(undefined, 'GET', '/api/creators/approved');
+}
+
+export function fetchMyApplication(signer: NostrSigner): Promise<{ status: CreatorStatus }> {
+  return request(signer, 'GET', '/api/creators/application');
+}
+
+export function applyAsCreator(signer: NostrSigner): Promise<{ status: CreatorStatus }> {
+  return request(signer, 'POST', '/api/creators/application', {});
+}
+
+export function fetchApplicationQueue(signer: NostrSigner): Promise<{ applications: CreatorApplication[] }> {
+  return request(signer, 'GET', '/api/moderation/applications');
+}
+
+export function decideApplication(signer: NostrSigner, input: { pubkey: string; decision: 'approved' | 'rejected' }) {
+  return request<{ ok: boolean }>(signer, 'POST', '/api/moderation/applications', input);
+}
+
 /** Whether the signed-in account is a Velvet moderator. The Worker decides, not the browser. */
 export function fetchModeratorStatus(signer: NostrSigner): Promise<{ moderator: boolean }> {
   return request(signer, 'GET', '/api/moderation/status');

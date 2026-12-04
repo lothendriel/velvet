@@ -210,6 +210,63 @@ async function moderate(request: Request, env: Env, origin: string, url: URL): P
   return json({ ok: true }, 200, origin);
 }
 
+/** Signed-in: the caller's own creator application status. */
+async function myApplication(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
+  const pubkey = await authenticate(request, url);
+  const row = await env.DB.prepare('SELECT status FROM creator_applications WHERE pubkey = ?').bind(pubkey).first<{ status: string }>();
+  return json({ status: row?.status ?? 'none' }, 200, origin);
+}
+
+/** Signed-in: apply to be a creator. Re-applying after a rejection puts the application back to pending. */
+async function applyAsCreator(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
+  const pubkey = await authenticate(request, url);
+  const row = await env.DB.prepare('SELECT status FROM creator_applications WHERE pubkey = ?').bind(pubkey).first<{ status: string }>();
+  if (row?.status === 'approved') return json({ status: 'approved' }, 200, origin);
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare('INSERT INTO creator_applications (pubkey, status, decided_by, note, updated_at) VALUES (?, ?, NULL, ?, ?) ON CONFLICT(pubkey) DO UPDATE SET status = excluded.status, decided_by = NULL, note = \'\', updated_at = excluded.updated_at')
+    .bind(pubkey, 'pending', '', now).run();
+  return json({ status: 'pending' }, 201, origin);
+}
+
+/** Moderator: pending creator applications, oldest first. */
+async function applicationQueue(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
+  const moderator = await authenticate(request, url);
+  if (!moderators(env).has(moderator)) return json({ error: 'Moderators only.' }, 403, origin);
+  const rows = await env.DB.prepare('SELECT pubkey, status, updated_at FROM creator_applications WHERE status = ? ORDER BY updated_at ASC LIMIT 200')
+    .bind('pending').all();
+  return json({ applications: rows.results }, 200, origin);
+}
+
+/** Moderator: approve or reject a creator application. Recorded in the audit log. */
+async function decideApplication(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
+  const moderator = await authenticate(request, url);
+  if (!moderators(env).has(moderator)) return json({ error: 'Moderators only.' }, 403, origin);
+  const body = await readJson(request);
+  const pubkey = typeof body.pubkey === 'string' ? body.pubkey : '';
+  const decision = body.decision;
+  if (!HEX64.test(pubkey)) return json({ error: 'Invalid creator.' }, 400, origin);
+  if (decision !== 'approved' && decision !== 'rejected') return json({ error: 'Choose approve or reject.' }, 400, origin);
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE creator_applications SET status = ?, decided_by = ?, updated_at = ? WHERE pubkey = ?').bind(decision, moderator, now, pubkey),
+    env.DB.prepare('INSERT INTO actions (id, moderator, action, target_ref, report_id, note, created_at) VALUES (?, ?, ?, ?, NULL, \'\', ?)')
+      .bind(randomId(), moderator, decision === 'approved' ? 'approve_creator' : 'reject_creator', pubkey, now),
+  ]);
+  return json({ ok: true }, 200, origin);
+}
+
+/** Public: approved creator pubkeys. The directory only lists these. */
+async function approvedCreators(env: Env, origin: string): Promise<Response> {
+  const rows = await env.DB.prepare('SELECT pubkey FROM creator_applications WHERE status = ?').bind('approved').all<{ pubkey: string }>();
+  return new Response(JSON.stringify({ pubkeys: rows.results.map((row) => row.pubkey) }), {
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'access-control-allow-origin': origin,
+      'cache-control': 'public, max-age=60',
+    },
+  });
+}
+
 /** Signed-in: whether the caller is a moderator. Used to show moderator-only links. */
 async function moderatorStatus(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
   const pubkey = await authenticate(request, url);
@@ -242,6 +299,11 @@ export default {
       if (url.pathname === '/api/moderation/actions' && request.method === 'POST') return await moderate(request, env, origin, url);
       if (url.pathname === '/api/hidden' && request.method === 'GET') return await hiddenList(env, origin);
       if (url.pathname === '/api/moderation/status' && request.method === 'GET') return await moderatorStatus(request, env, origin, url);
+      if (url.pathname === '/api/creators/application' && request.method === 'GET') return await myApplication(request, env, origin, url);
+      if (url.pathname === '/api/creators/application' && request.method === 'POST') return await applyAsCreator(request, env, origin, url);
+      if (url.pathname === '/api/creators/approved' && request.method === 'GET') return await approvedCreators(env, origin);
+      if (url.pathname === '/api/moderation/applications' && request.method === 'GET') return await applicationQueue(request, env, origin, url);
+      if (url.pathname === '/api/moderation/applications' && request.method === 'POST') return await decideApplication(request, env, origin, url);
       return json({ error: 'Not found.' }, 404, origin);
     } catch (error) {
       // A thrown Response is an intentional error (auth, validation).

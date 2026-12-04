@@ -6,8 +6,11 @@ import { useSeoMeta } from '@unhead/react';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useVelvetHidden } from '@/hooks/useVelvetHidden';
 import { Button } from '@/components/ui/button';
+import { nip19 } from 'nostr-tools';
 import {
   REPORT_REASON_LABELS,
+  decideApplication,
+  fetchApplicationQueue,
   fetchReportQueue,
   takeModerationAction,
   type ModerationAction,
@@ -41,6 +44,29 @@ export function ModerationPage() {
       setMessage(input.action === 'dismiss_report' ? 'Report dismissed.' : 'Saved.');
       await queryClient.invalidateQueries({ queryKey: ['velvet-moderation-queue'] });
       await queryClient.invalidateQueries({ queryKey: ['velvet-hidden'] });
+    },
+    onError: (error) => setMessage(error.message),
+  });
+
+  const applicationsQuery = useQuery({
+    queryKey: ['velvet-moderation-applications', user?.pubkey ?? ''],
+    queryFn: () => {
+      if (!user) throw new Error('Sign in to moderate.');
+      return fetchApplicationQueue(user.signer);
+    },
+    enabled: Boolean(user),
+    retry: false,
+  });
+
+  const decide = useMutation({
+    mutationFn: (input: { pubkey: string; decision: 'approved' | 'rejected' }) => {
+      if (!user) throw new Error('Sign in to moderate.');
+      return decideApplication(user.signer, input);
+    },
+    onSuccess: async (_data, input) => {
+      setMessage(input.decision === 'approved' ? 'Creator approved.' : 'Application rejected.');
+      await queryClient.invalidateQueries({ queryKey: ['velvet-moderation-applications'] });
+      await queryClient.invalidateQueries({ queryKey: ['velvet-approved-creators'] });
     },
     onError: (error) => setMessage(error.message),
   });
@@ -88,6 +114,35 @@ export function ModerationPage() {
           <p>Open reports, newest first. Hiding removes a post or profile from Velvet’s feeds and directory. The original Nostr events are not deleted.</p>
         </section>
         {message && <p className="profile-action-error" role="status">{message}</p>}
+        <section className="profile-hero guidelines-hero moderation-section">
+          <span className="eyebrow">CREATOR APPLICATIONS</span>
+          <h2>Pending creators</h2>
+          <p>Approve only accounts you have reviewed. Approved creators get the creator layout and appear in the directory.</p>
+        </section>
+        {!user ? null : applicationsQuery.isPending ? (
+          <div className="profile-card-skeleton" />
+        ) : applicationsQuery.isError ? (
+          <div className="profile-empty"><strong>Could not load applications</strong><span>{applicationsQuery.error.message}</span></div>
+        ) : applicationsQuery.data.applications.length === 0 ? (
+          <div className="profile-empty"><strong>No pending applications</strong><span>New creator applications will appear here.</span></div>
+        ) : (
+          <ul className="moderation-list">
+            {applicationsQuery.data.applications.map((application) => (
+              <li key={application.pubkey} className="moderation-item">
+                <div className="moderation-item-head">
+                  <span className="velvet-post-badge">Creator</span>
+                  <span className="eyebrow">Applied {new Date(application.updated_at * 1000).toLocaleString()}</span>
+                </div>
+                <p className="moderation-target">{nip19.npubEncode(application.pubkey)}</p>
+                <div className="moderation-actions">
+                  <Link className="secondary-button" to={`/${nip19.npubEncode(application.pubkey)}`}>View profile</Link>
+                  <Button disabled={decide.isPending} onClick={() => decide.mutate({ pubkey: application.pubkey, decision: 'approved' })}>Approve</Button>
+                  <Button variant="outline" disabled={decide.isPending} onClick={() => decide.mutate({ pubkey: application.pubkey, decision: 'rejected' })}>Reject</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
         {!user ? (
           <div className="profile-empty"><strong>Sign in to view the queue.</strong></div>
         ) : queueQuery.isPending ? (

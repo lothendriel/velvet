@@ -9,6 +9,7 @@ import {
 import { LoginArea } from '@/components/auth/LoginArea';
 import { useVelvetFeed, VelvetPostCard } from '@/components/VelvetPosts';
 import { useVelvetHidden } from '@/hooks/useVelvetHidden';
+import { useApprovedCreators } from '@/hooks/useApprovedCreators';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import type { VelvetPost } from '@/lib/velvetPosts';
 import { nip19 } from 'nostr-tools';
@@ -56,7 +57,9 @@ const Index = () => {
     enabled: entered && Boolean(user),
     staleTime: 60_000,
   });
-  const isCreatorUser = Boolean(user && ownCreatorQuery.data?.kind === 30000 && ownCreatorQuery.data.pubkey === user.pubkey && ownCreatorQuery.data.tags.some(([name, value]) => name === 'd' && value === 'velvet-adult-creators') && ownCreatorQuery.data.tags.some(([name, value]) => name === 'p' && value === user.pubkey));
+  const approvedCreators = useApprovedCreators();
+  const isApprovedCreator = Boolean(user && approvedCreators.data?.has(user.pubkey));
+  const isCreatorUser = isApprovedCreator && Boolean(user && ownCreatorQuery.data?.kind === 30000 && ownCreatorQuery.data.pubkey === user.pubkey && ownCreatorQuery.data.tags.some(([name, value]) => name === 'd' && value === 'velvet-adult-creators') && ownCreatorQuery.data.tags.some(([name, value]) => name === 'p' && value === user.pubkey));
 
   // useVelvetFeed already keeps only validated kind 35421 Velvet posts. Search filters on title and text.
   const hidden = useVelvetHidden();
