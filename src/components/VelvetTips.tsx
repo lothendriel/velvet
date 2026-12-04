@@ -145,7 +145,7 @@ export function ProfilePaymentDialog({
           </button>
         )}
       </DialogTrigger>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="min-w-0 max-w-[calc(100vw-2rem)] sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
@@ -173,12 +173,13 @@ export function ProfilePaymentDialog({
             </Button>
           </div>
         ) : (
-          <div className="grid gap-3">
+          <div className="grid min-w-0 gap-3">
             <p className="text-sm text-muted-foreground">Pay exactly {amount.toLocaleString()} sats with any Lightning wallet.</p>
-            {qrUrl && <img src={qrUrl} alt="Lightning invoice QR code" className="mx-auto rounded-lg" />}
-            <div className="flex items-center gap-2">
-              <code className="flex-1 truncate rounded bg-muted px-2 py-1 text-xs">{invoice}</code>
-              <Button variant="outline" size="sm" onClick={() => void copy()}>
+            {qrUrl && <img src={qrUrl} alt="Lightning invoice QR code" className="mx-auto h-auto w-full max-w-[240px] rounded-lg" />}
+            <div className="flex min-w-0 items-center gap-2">
+              {/* min-w-0 lets the box shrink, and break-all wraps the invoice inside the dialog. */}
+              <code className="min-w-0 flex-1 break-all rounded bg-muted px-2 py-1 text-xs">{invoice}</code>
+              <Button variant="outline" size="sm" className="shrink-0" onClick={() => void copy()}>
                 {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy'}
               </Button>
             </div>
