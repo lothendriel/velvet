@@ -135,7 +135,7 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   };
 
   return (
-    <div className="grid gap-3 rounded-lg border p-4">
+    <div className="grid min-w-0 gap-3 rounded-lg border p-4">
       <div className="flex items-center gap-2 text-sm">
         <Mail size={15} />
         {isPaid
@@ -162,12 +162,13 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
       </div>
 
       {invoice && (
-        <div className="grid gap-2">
+        <div className="grid min-w-0 gap-2">
           <p className="text-sm text-muted-foreground">Pay exactly {priceSats.toLocaleString()} sats with any Lightning wallet. Your message sends once payment is confirmed.</p>
-          {qrUrl && <img src={qrUrl} alt="Lightning invoice QR code" className="mx-auto rounded-lg" />}
-          <div className="flex items-center gap-2">
-            <code className="flex-1 truncate rounded bg-muted px-2 py-1 text-xs">{invoice}</code>
-            <Button variant="outline" size="sm" onClick={() => void copy()}>
+          {qrUrl && <img src={qrUrl} alt="Lightning invoice QR code" className="mx-auto h-auto w-full max-w-[240px] rounded-lg" />}
+          <div className="flex min-w-0 items-center gap-2">
+            {/* min-w-0 lets the flex child shrink; break-all wraps the long invoice inside the card. */}
+            <code className="min-w-0 flex-1 break-all rounded bg-muted px-2 py-1 text-xs">{invoice}</code>
+            <Button variant="outline" size="sm" className="shrink-0" onClick={() => void copy()}>
               {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy'}
             </Button>
           </div>
