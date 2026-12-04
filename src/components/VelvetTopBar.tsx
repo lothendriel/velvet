@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Bell, Mail, Menu, Search, X } from 'lucide-react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { LoginArea } from '@/components/auth/LoginArea';
+import { useUnreadMessages } from '@/hooks/useUnreadMessages';
 
 interface VelvetTopBarProps {
   menuOpen: boolean;
@@ -17,6 +18,7 @@ export function VelvetTopBar({ menuOpen, onMenuToggle }: VelvetTopBarProps) {
   const urlQuery = searchParams.get('q') ?? '';
   const [query, setQuery] = useState(urlQuery);
   const onHome = pathname === '/';
+  const unread = useUnreadMessages();
 
   // Keep the input in sync when the URL changes (for example, when navigating back).
   useEffect(() => {
@@ -69,7 +71,14 @@ export function VelvetTopBar({ menuOpen, onMenuToggle }: VelvetTopBarProps) {
         <kbd aria-hidden="true">⌘ K</kbd>
       </form>
       <div className="top-actions">
-        <Link to="/messages" className="icon-button" aria-label="Messages"><Mail size={19} /></Link>
+        <Link to="/messages" className="icon-button relative" aria-label={unread > 0 ? `Messages, ${unread} new` : 'Messages'}>
+          <Mail size={19} />
+          {unread > 0 && (
+            <span className="absolute -right-0.5 -top-0.5 flex min-w-4 h-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-none text-primary-foreground ring-2 ring-background" aria-hidden="true">
+              {unread > 99 ? '99+' : unread}
+            </span>
+          )}
+        </Link>
         <button type="button" className="icon-button" aria-label="Notifications"><Bell size={19} /><i /></button>
         <LoginArea className="login-area" />
       </div>

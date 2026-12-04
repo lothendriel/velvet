@@ -8,6 +8,7 @@ import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useToast } from '@/hooks/useToast';
 import { useVelvetInbox, useSendMessage, type Thread } from '@/hooks/useVelvetMessages';
 import { useApprovedCreators } from '@/hooks/useApprovedCreators';
+import { useMarkMessagesRead } from '@/hooks/useUnreadMessages';
 import { MessageCreatorPanel } from '@/components/VelvetMessages';
 import { ProfileAvatar } from '@/components/ProfileAvatar';
 import { Button } from '@/components/ui/button';
@@ -19,6 +20,7 @@ export function MessagesPage() {
   useSeoMeta({ title: 'Messages — Velvet', description: 'Your private Velvet messages.' });
   const { user } = useCurrentUser();
   const inbox = useVelvetInbox();
+  useMarkMessagesRead();
   const [params, setParams] = useSearchParams();
   const selected = params.get('with') ?? undefined;
 
