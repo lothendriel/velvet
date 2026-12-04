@@ -218,6 +218,16 @@ export function ProfilePage({ pubkey }: ProfilePageProps) {
   const setCreatorStatus = async (shouldOptIn: boolean) => {
     if (!user || !isOwnProfile || isPublishing) return;
     setActionError('');
+    // File the moderation application first. It goes to the Velvet API, not to relays,
+    // so a relay problem must not stop a creator from reaching a moderator.
+    if (shouldOptIn) {
+      try {
+        await application.apply.mutateAsync();
+      } catch {
+        setActionError('Your application could not be sent to Velvet moderators. Check your connection and try again.');
+        return;
+      }
+    }
     try {
       const tags: string[][] = [
         ['d', CREATOR_LIST],
@@ -230,10 +240,8 @@ export function ProfilePage({ pubkey }: ProfilePageProps) {
       queryClient.setQueryData(['velvet-profile-role', pubkey], published);
       await queryClient.invalidateQueries({ queryKey: ['velvet-profile-posts', pubkey] });
       await queryClient.invalidateQueries({ queryKey: ['velvet-public-creators'] });
-      // Opting in also files an application for moderator review.
-      if (shouldOptIn) await application.apply.mutateAsync();
     } catch {
-      setActionError('Creator profile update did not publish. Check your relay connection and try again.');
+      setActionError('Your application was sent, but your profile list did not publish to relays. Check your relay connection and try again.');
     }
   };
 
