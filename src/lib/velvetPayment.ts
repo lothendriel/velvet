@@ -36,7 +36,11 @@ export interface ProfilePaymentRequest {
 
 export interface PreparedInvoice {
   invoice: string;
-  /** The signed zap request. Its id is what the receipt will reference. */
+  /** Payment hash of the invoice, hex. Settling this hash is the proof of payment. */
+  paymentHash: string;
+  /** LUD-21 verify URL from the Lightning service, when it offers one. Reports whether the invoice is settled. */
+  verifyUrl?: string;
+  /** The signed zap request. Kept for reference. */
   zapRequest: NostrEvent;
 }
 
@@ -84,7 +88,7 @@ export async function prepareProfileInvoice(signer: NostrSigner, req: ProfilePay
   } catch {
     throw new Error("Could not reach this creator's Lightning service. Check your connection and try again.");
   }
-  const body = (await res.json()) as { pr?: unknown; reason?: unknown };
+  const body = (await res.json()) as { pr?: unknown; reason?: unknown; verify?: unknown };
   if (!res.ok) throw new Error(`Lightning service error: ${typeof body.reason === 'string' ? body.reason : res.status}`);
   if (typeof body.pr !== 'string') throw new Error('Lightning service did not return an invoice.');
 
@@ -94,7 +98,30 @@ export async function prepareProfileInvoice(signer: NostrSigner, req: ProfilePay
   if (!invoiceCommitsTo(decoded, [JSON.stringify(zapRequest), params.metadata])) {
     throw new Error('Lightning service returned an invoice for a different request. Payment cancelled.');
   }
-  return { invoice: body.pr, zapRequest };
+  if (!decoded.paymentHash) throw new Error('Lightning service returned an invoice without a payment hash.');
+
+  // The verify URL must be HTTPS. It is only used to read whether the invoice is settled.
+  let verifyUrl: string | undefined;
+  if (typeof body.verify === 'string') {
+    try {
+      const parsed = new URL(body.verify);
+      if (parsed.protocol === 'https:') verifyUrl = parsed.toString();
+    } catch {
+      verifyUrl = undefined;
+    }
+  }
+  return { invoice: body.pr, paymentHash: decoded.paymentHash.toLowerCase(), verifyUrl, zapRequest };
+}
+
+/**
+ * Check with the Lightning service whether an invoice has been paid (LUD-21).
+ * Returns true only when the service reports the invoice settled. Relays are not involved.
+ */
+export async function invoiceSettled(verifyUrl: string): Promise<boolean> {
+  const res = await fetch(verifyUrl);
+  if (!res.ok) return false;
+  const body = (await res.json()) as { settled?: unknown; status?: unknown };
+  return body.settled === true;
 }
 
 /** Pay an invoice through WebLN when available. Returns false when there is no wallet to pay with. */

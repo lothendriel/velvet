@@ -11,7 +11,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { applyVelvetOverrides } from '@/lib/velvetRelays';
-import { prepareProfileInvoice, payWithWebLN, RECEIPT_RELAYS } from '@/lib/velvetPayment';
+import { prepareProfileInvoice, payWithWebLN, invoiceSettled, RECEIPT_RELAYS } from '@/lib/velvetPayment';
 import { useFanBlock, useMessagePrice, useSendMessage, useSetMessagePrice } from '@/hooks/useVelvetMessages';
 import { authorServicePubkey } from '@/components/VelvetUnlock';
 import { MAX_MESSAGE_PRICE_SATS, MESSAGE_BLOCK_SIZE, MESSAGE_WINDOW_DAYS, VELVET_PURPOSE_MESSAGE, receiptPaysMessageFee } from '@/lib/velvetMessages';
@@ -42,7 +42,7 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const [copied, setCopied] = useState(false);
   const [waitingForPayment, setWaitingForPayment] = useState(false);
   // A payment whose receipt has not been found yet. Kept so the fan can check again without paying twice.
-  const [pending, setPending] = useState<{ zapRequestId: string; body: string; amount: number } | undefined>();
+  const [pending, setPending] = useState<{ paymentHash: string; verifyUrl?: string; zapRequestId: string; body: string; amount: number } | undefined>();
   const [waitingExpired, setWaitingExpired] = useState(false);
   const cancelRef = useRef(false);
 
@@ -58,20 +58,28 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const remaining = fanBlock.data?.active?.remaining;
   const activeBlockId = fanBlock.data?.active?.id;
 
-  /** Wait for a fee receipt from this fan to this creator. Returns its id, or undefined on timeout. */
-  const waitForReceipt = async (zapRequestId: string): Promise<string | undefined> => {
+  /**
+   * Wait until this payment is settled. Asks the Lightning service directly (LUD-21 verify) when it
+   * offers a verify URL, which does not depend on relays. Falls back to the receipt search otherwise.
+   * Returns an identifier for the payment, or undefined when the wait ends.
+   */
+  const waitForPayment = async (payment: { paymentHash: string; verifyUrl?: string; zapRequestId: string }): Promise<string | undefined> => {
     const deadline = Date.now() + RECEIPT_WAIT_MS;
     while (Date.now() < deadline && !cancelRef.current) {
-      // A failed lookup is not a failed payment. The fan may already have paid, so keep polling.
-      const found = await findReceipt(nostr, pubkey, user.pubkey, priceSats ?? 0, zapRequestId)
-        .catch((error: unknown) => {
-          console.warn('Velvet: receipt lookup failed, will retry', error);
-          return undefined;
-        });
-      if (found) return found;
+      if (payment.verifyUrl) {
+        // Trust the service's answer about this invoice. A failed check is retried, not treated as unpaid.
+        const settled = await invoiceSettled(payment.verifyUrl).catch(() => false);
+        if (settled) return payment.paymentHash;
+      } else {
+        const found = await findReceipt(nostr, pubkey, user.pubkey, priceSats ?? 0, payment.zapRequestId)
+          .catch((error: unknown) => {
+            console.warn('Velvet: receipt lookup failed, will retry', error);
+            return undefined;
+          });
+        if (found) return found;
+      }
       await new Promise((resolve) => setTimeout(resolve, RECEIPT_POLL_MS));
     }
-    console.warn('Velvet: no matching receipt for zap request', zapRequestId, 'before the wait ended');
     return undefined;
   };
 
@@ -116,15 +124,16 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
       }
       setWaitingForPayment(true);
       // Keep this payment so a paid invoice can be checked again without creating a new one.
-      setPending({ zapRequestId: prepared.zapRequest.id, body, amount: priceSats });
+      const payment = { paymentHash: prepared.paymentHash, verifyUrl: prepared.verifyUrl, zapRequestId: prepared.zapRequest.id };
+      setPending({ ...payment, body, amount: priceSats });
 
-      const receiptId = await waitForReceipt(prepared.zapRequest.id);
-      if (!receiptId) {
+      const paidRef = await waitForPayment(payment);
+      if (!paidRef) {
         // The message is not lost. The fan can check again with the same payment, and should not pay again.
         setWaitingExpired(true);
         return;
       }
-      await send(pubkey, body, receiptId);
+      await send(pubkey, body, paidRef);
       setPending(undefined);
       finish();
     } catch (error) {
@@ -140,12 +149,15 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
     if (!pending) return;
     setBusy(true);
     try {
-      const receiptId = await findReceipt(nostr, pubkey, user.pubkey, pending.amount, pending.zapRequestId).catch(() => undefined);
-      if (!receiptId) {
+      // Check the same payment again. The service's answer counts, not the relays.
+      const settled = pending.verifyUrl
+        ? await invoiceSettled(pending.verifyUrl).catch(() => false)
+        : (await findReceipt(nostr, pubkey, user.pubkey, pending.amount, pending.zapRequestId).catch(() => undefined)) !== undefined;
+      if (!settled) {
         toast({ title: 'Payment not found yet', description: 'Your payment is not visible to Velvet yet. Wait a minute and check again. Do not pay a second time.' });
         return;
       }
-      await send(pubkey, pending.body, receiptId);
+      await send(pubkey, pending.body, pending.paymentHash);
       setPending(undefined);
       setWaitingExpired(false);
       setWaitingForPayment(false);
