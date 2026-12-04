@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Check, Mail, Send, Loader2 } from 'lucide-react';
 import QRCode from 'qrcode';
-import { useQueryClient } from '@tanstack/react-query';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useAuthor } from '@/hooks/useAuthor';
 import { useToast } from '@/hooks/useToast';
@@ -35,7 +34,6 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const { config } = useAppContext();
   const { webln, activeNWC } = useWallet();
   const send = useSendMessage();
-  const queryClient = useQueryClient();
   const { toast } = useToast();
 
   const [text, setText] = useState('');
@@ -62,12 +60,9 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const waitForReceipt = async (zapRequestId: string): Promise<string | undefined> => {
     const deadline = Date.now() + RECEIPT_WAIT_MS;
     while (Date.now() < deadline && !cancelRef.current) {
-      const access = await queryClient.fetchQuery({
-        queryKey: ['velvet-message-receipt', pubkey, user.pubkey, zapRequestId],
-        queryFn: () => findReceipt(nostr, pubkey, user.pubkey, priceSats ?? 0, zapRequestId),
-        staleTime: 0,
-      });
-      if (access) return access;
+      // A failed lookup is not a failed payment. The fan may already have paid, so keep polling.
+      const found = await findReceipt(nostr, pubkey, user.pubkey, priceSats ?? 0, zapRequestId).catch(() => undefined);
+      if (found) return found;
       await new Promise((resolve) => setTimeout(resolve, RECEIPT_POLL_MS));
     }
     return undefined;
@@ -189,8 +184,9 @@ async function findReceipt(
   priceSats: number,
   zapRequestId: string,
 ): Promise<string | undefined> {
-  const receipts = await nostr.query([{ kinds: [9735], '#p': [creator], limit: 100 }]);
-  const serviceKey = await authorServicePubkey(nostr, creator);
+  const signal = AbortSignal.timeout(8000);
+  const receipts = await nostr.query([{ kinds: [9735], '#p': [creator], limit: 100 }], { signal });
+  const serviceKey = await authorServicePubkey(nostr, creator, signal);
   if (!serviceKey) return undefined;
   const match = receipts.find((receipt) => {
     if (!receiptPaysMessageFee(receipt, { creatorPubkey: creator, fanPubkey: fan, priceSats, nostrServicePubkey: serviceKey })) return false;

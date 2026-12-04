@@ -187,8 +187,10 @@ export function useSendMessage() {
     // Send to the recipient, and keep a copy wrapped to ourselves so our own history shows it.
     const toRecipient = await giftWrapMessage(user.signer, recipient, rumor);
     const toSelf = await giftWrapMessage(user.signer, user.pubkey, rumor);
-    await nostr.event(toRecipient, { signal: AbortSignal.timeout(5000) });
-    await nostr.event(toSelf, { signal: AbortSignal.timeout(5000) });
+    // The recipient's copy is what matters. If it fails, the message did not send and the error is real.
+    await nostr.event(toRecipient, { signal: AbortSignal.timeout(8000) });
+    // The sender's copy only keeps history. A failure here must not look like a failed send.
+    await nostr.event(toSelf, { signal: AbortSignal.timeout(8000) }).catch(() => undefined);
     await queryClient.invalidateQueries({ queryKey: ['velvet-inbox', user.pubkey] });
   };
 }
