@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useSeoMeta } from '@unhead/react';
 import { Loader2, Lock, Send } from 'lucide-react';
@@ -27,6 +27,24 @@ export function MessagesPage() {
   const unverified = inbox.data?.unverified ?? 0;
   const active = useMemo(() => threads.find((thread) => thread.peer === selected) ?? threads[0], [threads, selected]);
 
+  // Size the two-column area to the space left under the page heading, so the window itself never scrolls.
+  // Only the message list scrolls inside the thread.
+  const layoutRef = useRef<HTMLDivElement>(null);
+  const [layoutHeight, setLayoutHeight] = useState<CSSProperties | undefined>();
+  useLayoutEffect(() => {
+    const measure = () => {
+      const top = layoutRef.current?.getBoundingClientRect().top;
+      if (top === undefined) return;
+      const footer = document.querySelector('.profile-footer')?.getBoundingClientRect().height ?? 0;
+      // Keep room for the footer and the page's bottom padding.
+      const available = window.innerHeight - top - footer - 48;
+      setLayoutHeight(window.matchMedia('(min-width: 768px)').matches ? { height: Math.max(360, available) } : undefined);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [threads.length]);
+
   if (!user) {
     return (
       <main className="profile-page">
@@ -54,7 +72,7 @@ export function MessagesPage() {
         ) : threads.length === 0 ? (
           <div className="profile-empty"><Lock size={20} /><strong>No messages yet</strong><span>Messages from fans appear here once they have paid to message you.</span></div>
         ) : (
-          <div className="grid items-start gap-4 md:h-[calc(100dvh-10rem)] md:grid-cols-[minmax(0,260px)_1fr]">
+          <div ref={layoutRef} style={layoutHeight} className="grid items-start gap-4 md:grid-cols-[minmax(0,260px)_1fr]">
             <div className="md:sticky md:top-20 md:h-full md:overflow-y-auto">
               <ThreadList threads={threads} activePeer={active?.peer} onSelect={(peer) => setParams({ with: peer })} />
             </div>
