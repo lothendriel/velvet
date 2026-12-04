@@ -1,4 +1,5 @@
-import { ChevronDown, LogOut, UserIcon, UserPlus } from 'lucide-react';
+import { useState } from 'react';
+import { ChevronDown, LogOut, PlugZap, UserIcon, UserPlus } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { nip19 } from 'nostr-tools';
 import {
@@ -11,6 +12,9 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar.tsx';
 import { Skeleton } from '@/components/ui/skeleton.tsx';
 import { useLoggedInAccounts, type Account } from '@/hooks/useLoggedInAccounts';
+import { useLoginActions } from '@/hooks/useLoginActions';
+import { toast } from '@/hooks/useToast';
+import { hasNip07Extension, NO_EXTENSION_MESSAGE } from '@/lib/nip07';
 
 interface AccountSwitcherProps {
   onAddAccountClick: () => void;
@@ -18,8 +22,30 @@ interface AccountSwitcherProps {
 
 export function AccountSwitcher({ onAddAccountClick }: AccountSwitcherProps) {
   const { currentUser, otherUsers, isLoading, setLogin, removeLogin } = useLoggedInAccounts();
+  const login = useLoginActions();
+  const [extensionBusy, setExtensionBusy] = useState(false);
 
   if (!currentUser) return null;
+
+  // Adds an account from the NIP-07 extension, keeping the current account signed in.
+  const addExtensionAccount = async () => {
+    if (!hasNip07Extension()) {
+      toast({ title: 'No extension found', description: NO_EXTENSION_MESSAGE, variant: 'destructive' });
+      return;
+    }
+    setExtensionBusy(true);
+    try {
+      await login.extension();
+    } catch (error) {
+      toast({
+        title: 'Extension login failed',
+        description: error instanceof Error ? error.message : 'Your extension did not return a public key.',
+        variant: 'destructive',
+      });
+    } finally {
+      setExtensionBusy(false);
+    }
+  };
 
   const getDisplayName = (account: Account): string => {
     return account.metadata.name ?? 'Anonymous';
@@ -106,6 +132,14 @@ export function AccountSwitcher({ onAddAccountClick }: AccountSwitcherProps) {
           );
         })}
         <DropdownMenuSeparator />
+        <DropdownMenuItem
+          onClick={() => void addExtensionAccount()}
+          disabled={extensionBusy}
+          className='flex items-center gap-2 cursor-pointer p-2 rounded-md'
+        >
+          <PlugZap className='w-4 h-4' />
+          <span>{extensionBusy ? 'Waiting for extension…' : 'Log in with browser extension'}</span>
+        </DropdownMenuItem>
         <DropdownMenuItem
           onClick={onAddAccountClick}
           className='flex items-center gap-2 cursor-pointer p-2 rounded-md'

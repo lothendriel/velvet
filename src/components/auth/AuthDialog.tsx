@@ -8,7 +8,9 @@ import {
   Loader2,
   FileUp,
   ExternalLink,
+  PlugZap,
 } from 'lucide-react';
+import { hasNip07Extension, NO_EXTENSION_MESSAGE } from '@/lib/nip07';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -236,6 +238,23 @@ const AuthDialog: React.FC<AuthDialogProps> = ({ isOpen, onClose }) => {
     const uri = nostrConnectUri || generateConnectSession();
     if (uri) {
       window.location.href = uri;
+    }
+  };
+
+  // Login with a NIP-07 browser extension. The extension holds the key, so we only read the public key.
+  const handleExtensionLogin = async () => {
+    setLoginError('');
+    if (!hasNip07Extension()) {
+      setLoginError(NO_EXTENSION_MESSAGE);
+      return;
+    }
+    setIsLoggingIn(true);
+    try {
+      await login.extension();
+      onClose();
+    } catch (error) {
+      setLoginError(error instanceof Error ? error.message : 'Your extension did not return a public key.');
+      setIsLoggingIn(false);
     }
   };
 
@@ -662,6 +681,7 @@ const AuthDialog: React.FC<AuthDialogProps> = ({ isOpen, onClose }) => {
                   onSubmit={handleLogin}
                   onFileChange={handleFileUpload}
                   onOpenSignerApp={handleOpenSignerApp}
+                  onExtensionLogin={handleExtensionLogin}
                   fileInputRef={fileInputRef}
                 />
               )}
@@ -692,6 +712,7 @@ interface NsecLoginFormProps {
   onSubmit: () => void;
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onOpenSignerApp: () => void;
+  onExtensionLogin: () => void;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
 }
 
@@ -704,6 +725,7 @@ const NsecLoginForm: React.FC<NsecLoginFormProps> = ({
   onSubmit,
   onFileChange,
   onOpenSignerApp,
+  onExtensionLogin,
   fileInputRef,
 }) => (
   <form
@@ -766,6 +788,22 @@ const NsecLoginForm: React.FC<NsecLoginFormProps> = ({
       className="w-full rounded-full"
     >
       {isLoggingIn ? 'Logging in…' : 'Log in'}
+    </Button>
+
+    <div className="relative py-1 text-center text-xs text-muted-foreground">
+      <span className="bg-background px-2 relative z-10">or</span>
+      <div className="absolute inset-x-0 top-1/2 border-t" aria-hidden="true" />
+    </div>
+
+    <Button
+      type="button"
+      variant="outline"
+      className="w-full rounded-full"
+      onClick={onExtensionLogin}
+      disabled={isLoggingIn}
+    >
+      <PlugZap className="h-4 w-4" />
+      Log in with browser extension
     </Button>
   </form>
 );
