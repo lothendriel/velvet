@@ -35,6 +35,17 @@ export function useCreatorApplication() {
     },
     onSuccess: (data) => {
       queryClient.setQueryData(['velvet-my-application', user?.pubkey ?? ''], data.status);
+      // Drop the opt-out immediately from the shared approved list, so the creator layout and
+      // the opt-out callout update without a page refresh.
+      if (user && data.status !== 'approved') {
+        const pubkey = user.pubkey;
+        queryClient.setQueryData<Set<string>>(['velvet-approved-creators'], (approved) => {
+          if (!approved) return approved;
+          const next = new Set(approved);
+          next.delete(pubkey);
+          return next;
+        });
+      }
     },
   });
 

@@ -53,14 +53,14 @@ export async function authHeader(signer: NostrSigner, method: string, url: strin
   return `Nostr ${btoa(JSON.stringify(event))}`;
 }
 
-async function request<T>(signer: NostrSigner | undefined, method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+async function request<T>(signer: NostrSigner | undefined, method: 'GET' | 'POST', path: string, body?: unknown, init?: { cache?: RequestCache }): Promise<T> {
   // The Worker compares the signed `u` tag with its full request URL, so sign the absolute URL.
   const url = new URL(`${MODERATION_API}${path}`, window.location.origin).toString();
   const headers: Record<string, string> = {};
   const bodyText = body === undefined ? undefined : JSON.stringify(body);
   if (signer) headers.authorization = await authHeader(signer, method, url, bodyText);
   if (bodyText !== undefined) headers['content-type'] = 'application/json';
-  const response = await fetch(url, { method, headers, body: bodyText });
+  const response = await fetch(url, { method, headers, body: bodyText, cache: init?.cache });
   const data: unknown = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message = typeof data === 'object' && data !== null && 'error' in data && typeof data.error === 'string' ? data.error : 'Request failed. Try again.';
@@ -88,7 +88,8 @@ export interface CreatorApplication {
 
 /** Public list of approved creator pubkeys. The directory only shows these. */
 export function fetchApprovedCreators(): Promise<{ pubkeys: string[] }> {
-  return request(undefined, 'GET', '/api/creators/approved');
+  // The Worker sends max-age=60, so the browser would otherwise keep serving the pre-opt-out list.
+  return request(undefined, 'GET', '/api/creators/approved', undefined, { cache: 'no-store' });
 }
 
 export function fetchMyApplication(signer: NostrSigner): Promise<{ status: CreatorStatus }> {
