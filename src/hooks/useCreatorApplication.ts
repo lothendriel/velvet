@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
-import { applyAsCreator, fetchMyApplication, type CreatorStatus } from '@/lib/velvetModeration';
+import { applyAsCreator, fetchMyApplication, withdrawCreator, type CreatorStatus } from '@/lib/velvetModeration';
 
 /** The signed-in user's creator application status, plus an action to apply. */
 export function useCreatorApplication() {
@@ -28,5 +28,15 @@ export function useCreatorApplication() {
     },
   });
 
-  return { status: statusQuery.data ?? 'none', isLoading: statusQuery.isPending && Boolean(user), apply };
+  const withdraw = useMutation({
+    mutationFn: () => {
+      if (!user) throw new Error('Sign in to opt out.');
+      return withdrawCreator(user.signer);
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData(['velvet-my-application', user?.pubkey ?? ''], data.status);
+    },
+  });
+
+  return { status: statusQuery.data ?? 'none', isLoading: statusQuery.isPending && Boolean(user), apply, withdraw };
 }

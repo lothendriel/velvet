@@ -228,6 +228,23 @@ async function applyAsCreator(request: Request, env: Env, origin: string, url: U
   return json({ status: 'pending' }, 201, origin);
 }
 
+/** Signed-in: withdraw your own creator approval (opt out). Stored as rejected, with a note, and logged. */
+async function withdrawCreator(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
+  const pubkey = await authenticate(request, url);
+  const row = await env.DB.prepare('SELECT status FROM creator_applications WHERE pubkey = ?').bind(pubkey).first<{ status: string }>();
+  // Nothing to withdraw: the account is not approved or pending. Report the current state.
+  if (!row || row.status === 'rejected') return json({ status: row?.status ?? 'none' }, 200, origin);
+  const now = Math.floor(Date.now() / 1000);
+  const note = 'Withdrawn by creator';
+  await env.DB.batch([
+    env.DB.prepare('UPDATE creator_applications SET status = ?, decided_by = NULL, note = ?, updated_at = ? WHERE pubkey = ?')
+      .bind('rejected', note, now, pubkey),
+    env.DB.prepare('INSERT INTO actions (id, moderator, action, target_ref, report_id, note, created_at) VALUES (?, ?, ?, ?, NULL, ?, ?)')
+      .bind(randomId(), pubkey, 'reject_creator', pubkey, note, now),
+  ]);
+  return json({ status: 'rejected' }, 200, origin);
+}
+
 /** Moderator: pending creator applications, oldest first. */
 async function applicationQueue(request: Request, env: Env, origin: string, url: URL): Promise<Response> {
   const moderator = await authenticate(request, url);
@@ -316,6 +333,7 @@ export default {
       if (url.pathname === '/api/moderation/status' && request.method === 'GET') return await moderatorStatus(request, env, origin, url);
       if (url.pathname === '/api/creators/application' && request.method === 'GET') return await myApplication(request, env, origin, url);
       if (url.pathname === '/api/creators/application' && request.method === 'POST') return await applyAsCreator(request, env, origin, url);
+      if (url.pathname === '/api/creators/withdraw' && request.method === 'POST') return await withdrawCreator(request, env, origin, url);
       if (url.pathname === '/api/creators/approved' && request.method === 'GET') return await approvedCreators(env, origin);
       if (url.pathname === '/api/moderation/applications' && request.method === 'GET') return await applicationQueue(request, env, origin, url);
       if (url.pathname === '/api/moderation/applications' && request.method === 'POST') return await decideApplication(request, env, origin, url);

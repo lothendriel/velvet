@@ -90,6 +90,11 @@ export function applyAsCreator(signer: NostrSigner): Promise<{ status: CreatorSt
   return request(signer, 'POST', '/api/creators/application', {});
 }
 
+/** Creator: withdraw your own approval. The Velvet API drops the creator layout and directory listing. */
+export function withdrawCreator(signer: NostrSigner): Promise<{ status: CreatorStatus }> {
+  return request(signer, 'POST', '/api/creators/withdraw', {});
+}
+
 export function fetchApplicationQueue(signer: NostrSigner): Promise<{ applications: CreatorApplication[] }> {
   return request(signer, 'GET', '/api/moderation/applications');
 }

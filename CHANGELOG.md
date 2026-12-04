@@ -11,6 +11,9 @@ Dates are when the change landed in git.
 - **Header cleanup.** The profile name chip was removed and mobile header overflow was fixed.
 - **Browser extension login** was removed from the account menu. It remains available in the login flow.
 
+### Fixed
+- **Opt out now removes creator approval.** Opting out used to publish only the Nostr list, so the creator layout and the "Opt out" callout stayed on, and the opt-in callout came back. A new `POST /api/creators/withdraw` endpoint removes the approval first, then the profile list is updated. The Worker needs redeploying for this to take effect.
+
 ### Added
 - **Revoke creator approval.** Moderators can revoke an approved creator from the Current creators list on `/moderation`. The creator's layout and directory listing are removed, and the revocation is logged.
 - **Creator approval.** Opting in now files an application. A moderator approves or rejects it under Pending creators at `/moderation`. Only approved creators get the creator layout and appear in the directory and home posting tools.
