@@ -47,9 +47,12 @@ function useCreatorRole(pubkey: string) {
   return useQuery({
     queryKey: ['velvet-profile-role', pubkey],
     queryFn: async ({ signal }) => {
-      const events = await nostr.query([{ kinds: [30000], authors: [pubkey], '#d': [CREATOR_LIST], limit: 10 }], { signal });
+      // Bound the relay wait so a slow relay cannot leave the profile on its loading skeleton.
+      const timeout = AbortSignal.timeout(5000);
+      const events = await nostr.query([{ kinds: [30000], authors: [pubkey], '#d': [CREATOR_LIST], limit: 10 }], { signal: AbortSignal.any([signal, timeout]) });
       return events.filter((event) => event.kind === 30000 && event.pubkey === pubkey && event.tags.some(([name, value]) => name === 'd' && value === CREATOR_LIST)).sort((a, b) => b.created_at - a.created_at)[0];
     },
+    retry: 1,
     staleTime: 60_000,
   });
 }
