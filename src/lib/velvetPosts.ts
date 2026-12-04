@@ -100,6 +100,46 @@ export function parseLockedPayload(plaintext: string): LockedPayload | undefined
   }
 }
 
+const MIME_BY_EXTENSION: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+};
+
+/**
+ * Turn a user-entered media URL into a media descriptor. Only https URLs with a
+ * known image or video extension are accepted. A 64-character hex sha256 in the
+ * path (the Blossom convention, `https://server/<sha256>.ext`) is kept as `sha256`.
+ * Returns an error message instead of media when the URL cannot be used.
+ */
+export function mediaFromUrl(input: string, section: 'photos' | 'videos'): VelvetMedia | string {
+  let url: URL;
+  try {
+    url = new URL(input.trim());
+  } catch {
+    return 'Enter a full link that starts with https://';
+  }
+  if (url.protocol !== 'https:') return 'Media links must start with https://';
+  if (url.username || url.password) return 'Media links cannot include a username or password.';
+  const filename = url.pathname.split('/').pop() ?? '';
+  const extension = filename.includes('.') ? filename.split('.').pop()?.toLowerCase() ?? '' : '';
+  const mime = MIME_BY_EXTENSION[extension];
+  if (!mime) return 'Link must point to a file ending in .jpg, .png, .webp, .gif, .mp4, .webm, or .mov.';
+  const isVideo = mime.startsWith('video/');
+  if (section === 'photos' && isVideo) return 'Photos must be an image link. Use the Videos section for video.';
+  if (section === 'videos' && !isVideo) return 'Videos must be a video link (.mp4, .webm, or .mov).';
+  const hash = /^([0-9a-f]{64})(?:\.[a-z0-9]+)?$/i.exec(filename)?.[1];
+  url.hash = '';
+  return { url: url.toString(), mime, sha256: hash?.toLowerCase() };
+}
+
 /** Read a post's profile section. Anything unknown is treated as a regular post. */
 export function sectionOf(event: NostrEvent): VelvetSection {
   const section = tagValue(event, 'section');

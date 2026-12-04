@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNostr } from '@nostrify/react';
 import type { NostrEvent } from '@nostrify/nostrify';
 import { nip19 } from 'nostr-tools';
-import { ArrowRight, Eye, Image, ImagePlus, LockKeyhole, MessageCircle, Radio, Smile, Unlock, Video, X } from 'lucide-react';
+import { ArrowRight, Eye, Image, ImagePlus, Link2, LockKeyhole, MessageCircle, Radio, Smile, Unlock, Video, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuthor } from '@/hooks/useAuthor';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
@@ -17,6 +17,7 @@ import {
   VELVET_VAULT_KIND,
   buildVaultTags,
   buildVelvetPostTags,
+  mediaFromUrl,
   type VelvetSection,
   isVelvetPost,
   openLockedContent,
@@ -310,6 +311,8 @@ function VelvetPostComposer({ pubkey, section = 'posts' }: { pubkey: string; sec
   const [media, setMedia] = useState<VelvetMedia[]>([]);
   const [message, setMessage] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [urlOpen, setUrlOpen] = useState(false);
+  const [mediaUrl, setMediaUrl] = useState('');
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -332,6 +335,26 @@ function VelvetPostComposer({ pubkey, section = 'posts' }: { pubkey: string; sec
       field?.focus();
       field?.setSelectionRange(start + emoji.length, start + emoji.length);
     });
+  };
+
+  const parsedUrl = isGallery && mediaUrl.trim() ? mediaFromUrl(mediaUrl, section) : undefined;
+  const mediaUrlValid = parsedUrl !== undefined && typeof parsedUrl !== 'string';
+
+  const addMediaUrl = () => {
+    setMessage('');
+    if (!mediaUrl.trim() || !isGallery) return;
+    const result = mediaFromUrl(mediaUrl, section as 'photos' | 'videos');
+    if (typeof result === 'string') {
+      setMessage(result);
+      return;
+    }
+    if (media.some((item) => item.url === result.url)) {
+      setMessage('That link is already added.');
+      return;
+    }
+    setMedia((current) => [...current, result]);
+    setMediaUrl('');
+    setUrlOpen(false);
   };
 
   const addMedia = async (file: File) => {
@@ -420,8 +443,23 @@ function VelvetPostComposer({ pubkey, section = 'posts' }: { pubkey: string; sec
             {section === 'videos' ? <Video size={18} /> : <ImagePlus size={18} />}
           </button>
           <input ref={fileInputRef} className="visually-hidden" type="file" accept={copy.accept} aria-label={copy.fileLabel} onChange={(event) => { const file = event.target.files?.[0]; if (file) void addMedia(file); }} />
+          {isGallery && (
+            <button type="button" className="icon-button" aria-label={`Add ${copy.noun} from a link`} aria-expanded={urlOpen} title="Use a file already hosted on your Blossom server" disabled={!user} onClick={() => setUrlOpen((open) => !open)}>
+              <Link2 size={18} />
+            </button>
+          )}
           {isUploading && <span className="velvet-uploading">Uploading…</span>}
         </div>
+        {isGallery && urlOpen && (
+          <div className="velvet-url-add">
+            <label className="velvet-field">
+              <span>{section === 'photos' ? 'Photo' : 'Video'} link</span>
+              <input type="url" inputMode="url" value={mediaUrl} onChange={(event) => setMediaUrl(event.target.value)} placeholder={`https://your-blossom-server/…${section === 'photos' ? '.jpg' : '.mp4'}`} aria-invalid={Boolean(mediaUrl.trim()) && !mediaUrlValid} aria-describedby="velvet-url-help" onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addMediaUrl(); } }} />
+              <small id="velvet-url-help">Use an https link to a file on a Blossom server you trust. The file must end in a supported extension.</small>
+            </label>
+            <button type="button" className="secondary-button" disabled={!mediaUrl.trim() || isUploading} onClick={() => addMediaUrl()}>Add link</button>
+          </div>
+        )}
       </div>
 
       {media.length > 0 && (

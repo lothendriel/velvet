@@ -601,6 +601,8 @@
 /* Composer tools, media, and price */
 .velvet-tools { display:flex; align-items:center; gap:4px; margin-top:4px; }
 .velvet-uploading { color:var(--muted-foreground); font-size:11px; margin-left:4px; }
+.velvet-url-add { display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap; padding:12px; border:1px dashed var(--border); border-radius:10px; }
+.velvet-url-add .velvet-field { flex:1 1 240px; }
 .velvet-emoji-panel { width:auto; padding:8px; }
 .velvet-emoji-grid { display:grid; grid-template-columns:repeat(8,1fr); gap:2px; }
 .velvet-emoji-button { width:32px; height:32px; border-radius:6px; font-size:18px; line-height:1; background:transparent; border:0; cursor:pointer; }

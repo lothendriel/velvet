@@ -13,6 +13,7 @@ Dates are when the change landed in git.
 
 ### Added
 - **Photo and video galleries.** Creators can add photos and videos to their profile from the Photos and Videos sections. Each item can be free or locked with a price, the same as posts.
+- **Add gallery media from a link.** Photos and Videos can also take an https link to a file already hosted on a Blossom server. Links must end in a supported image or video extension.
 - **Unlock payment feedback.** After a fan starts an unlock, the app waits up to 3 minutes for a matching receipt. If a receipt arrives for a different amount, the fan sees what they actually paid and the exact price. If nothing matching arrives, the fan sees a "payment not detected" message. Either failure offers "Try again with a new invoice".
 - **Local relay choice.** Users can pick which of their published relays Velvet uses. The choice is stored on the device only and never publishes a NIP-65 (kind 10002) event. Each relay can be excluded, or limited to read or write.
 - **Relay health LEDs** in the relay chooser, with four states: online, degraded, offline, and checking. A probe sends one harmless `REQ`/`CLOSE` and creates or publishes no events. Status shows as provisional until enough probes have run.
