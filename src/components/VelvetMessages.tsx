@@ -269,6 +269,7 @@ async function findReceipt(
   // Read from the fan's relays and Velvet's defaults, so a receipt is found even if one relay is down.
   const receipts = await nostr.group(RECEIPT_RELAYS).query([{ kinds: [9735], '#p': [creator], limit: 100 }], { signal });
   const serviceKey = await authorServicePubkey(nostr, creator, signal);
+  console.info(`Velvet: found ${receipts.length} receipt(s) for creator; service key ${serviceKey ? serviceKey.slice(0, 8) + '…' : 'MISSING'}`);
   if (!serviceKey) return undefined;
   const match = receipts.find((receipt) => {
     if (!receiptPaysMessageFee(receipt, { creatorPubkey: creator, fanPubkey: fan, priceSats, nostrServicePubkey: serviceKey })) return false;
@@ -280,6 +281,9 @@ async function findReceipt(
       return false;
     }
   });
+  if (!match) {
+    console.info(`Velvet: no receipt matches zap request ${zapRequestId.slice(0, 8)}… for ${priceSats} sats`);
+  }
   return match?.id;
 }
 
