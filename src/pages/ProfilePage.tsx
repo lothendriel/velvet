@@ -14,7 +14,7 @@ import { useTheme } from '@/hooks/useTheme';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { VelvetPostsSection } from '@/components/VelvetPosts';
 
-const CREATOR_LIST = 'velvet-adult-creators';
+import { CREATOR_LIST, listIsSelfDeclared } from '@/lib/velvetCreator';
 const FAVORITES_LIST = 'velvet-favorite-creators';
 
 function parseFavorites(event: NostrEvent | undefined, owner: string): string[] {
@@ -24,12 +24,6 @@ function parseFavorites(event: NostrEvent | undefined, owner: string): string[] 
 
 interface ProfilePageProps {
   pubkey: string;
-}
-
-function listIsSelfDeclared(event: NostrEvent | undefined, identifier: string, pubkey: string): boolean {
-  if (!event || event.kind !== 30000 || event.pubkey !== pubkey) return false;
-  if (!event.tags.some(([name, value]) => name === 'd' && value === identifier)) return false;
-  return event.tags.some(([name, value]) => name === 'p' && value === pubkey);
 }
 
 function useCreatorRole(pubkey: string) {

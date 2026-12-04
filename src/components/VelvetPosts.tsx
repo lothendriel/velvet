@@ -30,7 +30,6 @@ import {
 import { VELVET_GRANT_KIND } from '@/lib/velvetUnlock';
 import { keyFromBase64 } from '@/lib/velvetCrypto';
 import { UnlockButton, useGrantIssuer } from '@/components/VelvetUnlock';
-import { BlossomServerEditor } from '@/components/BlossomServerEditor';
 
 const MAX_BODY = 5000;
 
@@ -465,8 +464,8 @@ export function VelvetPostsSection({ pubkey, displayName, canPost }: { pubkey: s
       <div className="profile-section-heading">
         <div><span className="eyebrow">POSTS</span><h2>From {displayName}</h2></div>
       </div>
-      {isAuthor && canPost && <BlossomServerEditor />}
       {isAuthor && canPost && <VelvetPostComposer pubkey={pubkey} />}
+      {isAuthor && canPost && <p className="velvet-composer-note">Media servers are managed in <Link to="/settings">Settings</Link>.</p>}
       {postsQuery.isPending ? <div className="profile-card-skeleton" /> : postsQuery.data && postsQuery.data.length > 0 ? (
         <div className="creator-post-list">
           {postsQuery.data.map((post) => <VelvetPostCard key={post.event.id} post={post} />)}
