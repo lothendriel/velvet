@@ -247,8 +247,10 @@ async function decideApplication(request: Request, env: Env, origin: string, url
   if (!HEX64.test(pubkey)) return json({ error: 'Invalid creator.' }, 400, origin);
   if (decision !== 'approved' && decision !== 'rejected') return json({ error: 'Choose approve or reject.' }, 400, origin);
   const now = Math.floor(Date.now() / 1000);
+  // Upsert, so a moderator can approve or reject an account that has not applied (for example, by npub).
   await env.DB.batch([
-    env.DB.prepare('UPDATE creator_applications SET status = ?, decided_by = ?, updated_at = ? WHERE pubkey = ?').bind(decision, moderator, now, pubkey),
+    env.DB.prepare('INSERT INTO creator_applications (pubkey, status, decided_by, note, updated_at) VALUES (?, ?, ?, \'\', ?) ON CONFLICT(pubkey) DO UPDATE SET status = excluded.status, decided_by = excluded.decided_by, updated_at = excluded.updated_at')
+      .bind(pubkey, decision, moderator, now),
     env.DB.prepare('INSERT INTO actions (id, moderator, action, target_ref, report_id, note, created_at) VALUES (?, ?, ?, ?, NULL, \'\', ?)')
       .bind(randomId(), moderator, decision === 'approved' ? 'approve_creator' : 'reject_creator', pubkey, now),
   ]);

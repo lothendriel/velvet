@@ -702,3 +702,4 @@
 .velvet-report-reasons { display:flex; flex-direction:column; gap:8px; border:0; padding:0; margin:0; }
 .velvet-report-reasons legend { font-size:12px; font-weight:600; color:var(--foreground); margin-bottom:6px; }
 .velvet-report-option { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--foreground); cursor:pointer; }
+.velvet-npub-form { display:flex; flex-direction:column; gap:10px; margin:14px 0 0; padding:16px; border:1px solid var(--border); border-radius:11px; } .velvet-npub-form .velvet-field input { font-family:ui-monospace,monospace; }

@@ -17,12 +17,23 @@ import {
   type ModerationReport,
 } from '@/lib/velvetModeration';
 
+/** Decode an npub to a 64-char hex pubkey. Returns undefined for anything else. */
+function parseNpub(value: string): string | undefined {
+  try {
+    const decoded = nip19.decode(value.trim());
+    return decoded.type === 'npub' ? decoded.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Moderator queue. The Worker enforces access. This page only shows the queue to a logged-in user. */
 export function ModerationPage() {
   useSeoMeta({ title: 'Moderation — Velvet' });
   const { user } = useCurrentUser();
   const queryClient = useQueryClient();
   const [message, setMessage] = useState('');
+  const [npubInput, setNpubInput] = useState('');
 
   const queueQuery = useQuery({
     queryKey: ['velvet-moderation-queue', user?.pubkey ?? ''],
@@ -119,6 +130,51 @@ export function ModerationPage() {
           <h2>Pending creators</h2>
           <p>Approve only accounts you have reviewed. Approved creators get the creator layout and appear in the directory.</p>
         </section>
+        <form
+          className="velvet-npub-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const pubkey = parseNpub(npubInput);
+            if (!pubkey) {
+              setMessage('Enter a valid npub (starts with npub1).');
+              return;
+            }
+            setMessage('');
+            decide.mutate({ pubkey, decision: 'approved' }, { onSuccess: () => setNpubInput('') });
+          }}
+        >
+          <label className="velvet-field">
+            <span>Approve or reject by npub</span>
+            <input
+              value={npubInput}
+              onChange={(event) => setNpubInput(event.target.value.trim())}
+              placeholder="npub1…"
+              aria-invalid={Boolean(npubInput) && !parseNpub(npubInput)}
+              aria-describedby="npub-help"
+              autoComplete="off"
+            />
+            <small id="npub-help">Use this for an account that has not applied. The creator layout appears on its profile after a page refresh.</small>
+          </label>
+          <div className="moderation-actions">
+            <Button type="submit" disabled={!npubInput || decide.isPending}>Approve</Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!npubInput || decide.isPending}
+              onClick={() => {
+                const pubkey = parseNpub(npubInput);
+                if (!pubkey) {
+                  setMessage('Enter a valid npub (starts with npub1).');
+                  return;
+                }
+                setMessage('');
+                decide.mutate({ pubkey, decision: 'rejected' }, { onSuccess: () => setNpubInput('') });
+              }}
+            >
+              Reject
+            </Button>
+          </div>
+        </form>
         {!user ? null : applicationsQuery.isPending ? (
           <div className="profile-card-skeleton" />
         ) : applicationsQuery.isError ? (
