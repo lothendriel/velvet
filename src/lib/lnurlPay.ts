@@ -95,7 +95,13 @@ export async function resolveLnurlPay(source: LnurlSource, signal?: AbortSignal)
     throw new Error('No lightning address configured');
   }
 
-  const res = await fetch(url, { signal });
+  // A network failure here is raised by the browser as a bare "Failed to fetch". Name the endpoint instead.
+  let res: Response;
+  try {
+    res = await fetch(url, { signal: signal ?? AbortSignal.timeout(8000) });
+  } catch {
+    throw new Error(`Could not reach the Lightning service for this address (${new URL(url).hostname}). Check your connection and try again.`);
+  }
   if (!res.ok) {
     throw new Error(`Lightning service returned HTTP ${res.status}`);
   }
