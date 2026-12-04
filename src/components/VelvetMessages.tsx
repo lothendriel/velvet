@@ -39,12 +39,13 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const [preimageText, setPreimageText] = useState('');
   const [preimageError, setPreimageError] = useState('');
 
-  if (!user || user.pubkey === pubkey) return null;
-
   const priceSats = price.data;
   const isPaid = priceSats !== undefined;
-  // Hooks must run before anything reads their results.
-  const fanBlock = useFanBlock(pubkey, user.pubkey, priceSats);
+  // Every hook runs before the early return below, so the hook count is the same on every render.
+  // The block check is disabled for a logged-out viewer (it needs a user), so this costs nothing.
+  const fanBlock = useFanBlock(pubkey, user?.pubkey ?? '', priceSats);
+
+  if (!user || user.pubkey === pubkey) return null;
   // Until the price and the fan's block are both known, the composer cannot decide whether a send is free.
   // Keep it disabled rather than guessing, so a click during load can never skip payment.
   // An error on the block check counts as "known": the fan then gets the pay path, never a free send.
