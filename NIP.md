@@ -16,6 +16,7 @@ A creator post that is either free (public plaintext) or locked (encrypted with 
   - `access` (required): `free` or `locked`.
   - `price` (required when `access=locked`): `["price", "<sats>", "sat"]`, a whole number from 1 to 1,000,000.
   - `title` (optional): short headline.
+  - `section` (optional): `photos` or `videos` places the item in that creator profile gallery. Omitted or `posts` means a regular post. Free and locked gallery items use the same access rules, prices, and grants as posts.
   - `imeta` (free posts only, optional): NIP-92 media descriptors with `url`, `m`, and `x`.
   - `content-warning` (required): NIP-36 marker. Every Velvet post sets `["content-warning", "NSFW: adult content"]`. Velvet blurs media until the viewer chooses to see it.
   - `client` (required): `["client", "Velvet"]`.

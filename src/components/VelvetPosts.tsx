@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNostr } from '@nostrify/react';
 import type { NostrEvent } from '@nostrify/nostrify';
 import { nip19 } from 'nostr-tools';
-import { ArrowRight, Eye, ImagePlus, LockKeyhole, MessageCircle, Radio, Smile, Unlock, X } from 'lucide-react';
+import { ArrowRight, Eye, Image, ImagePlus, LockKeyhole, MessageCircle, Radio, Smile, Unlock, Video, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuthor } from '@/hooks/useAuthor';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
@@ -17,6 +17,7 @@ import {
   VELVET_VAULT_KIND,
   buildVaultTags,
   buildVelvetPostTags,
+  type VelvetSection,
   isVelvetPost,
   openLockedContent,
   openVault,
@@ -288,13 +289,22 @@ export function VelvetPostCard({ post, showAuthor = false }: { post: VelvetPost;
 }
 
 /** Composer for creators: publish a free or locked post with media, a price, and emoji. */
-function VelvetPostComposer({ pubkey }: { pubkey: string }) {
+const SECTION_COPY: Record<VelvetSection, { noun: string; accept: string; fileLabel: string }> = {
+  posts: { noun: 'post', accept: 'image/*,video/*', fileLabel: 'Add photo or video' },
+  photos: { noun: 'photo', accept: 'image/*', fileLabel: 'Add photos' },
+  videos: { noun: 'video', accept: 'video/*', fileLabel: 'Add video' },
+};
+
+function VelvetPostComposer({ pubkey, section = 'posts' }: { pubkey: string; section?: VelvetSection }) {
   const { user } = useCurrentUser();
+  const copy = SECTION_COPY[section];
+  const isGallery = section !== 'posts';
   const queryClient = useQueryClient();
   const { mutateAsync: publish, isPending } = useNostrPublish();
   const { mutateAsync: uploadFile, isPending: isUploading } = useUploadFile();
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
+
   const [access, setAccess] = useState<VelvetPostAccess>('free');
   const [priceInput, setPriceInput] = useState('');
   const [media, setMedia] = useState<VelvetMedia[]>([]);
@@ -307,7 +317,8 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
 
   const price = Number(priceInput);
   const priceValid = Number.isInteger(price) && price > 0 && price <= MAX_PRICE_SATS;
-  const hasContent = Boolean(body.trim()) || media.length > 0;
+  // Gallery items need at least one file. Regular posts need text or a file.
+  const hasContent = isGallery ? media.length > 0 : Boolean(body.trim()) || media.length > 0;
   const canPublish = hasContent && !isPending && !isUploading && (access === 'free' || priceValid);
 
   const insertEmoji = (emoji: string) => {
@@ -325,6 +336,11 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
 
   const addMedia = async (file: File) => {
     setMessage('');
+    if (isGallery && !file.type.startsWith(section === 'photos' ? 'image/' : 'video/')) {
+      setMessage(`Choose ${section === 'photos' ? 'an image' : 'a video'} for this gallery.`);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     try {
       const tags = await uploadFile(file);
       const url = tags.find(([name]) => name === 'url')?.[1];
@@ -345,7 +361,7 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
     try {
       const id = crypto.randomUUID();
       const trimmed = body.trim();
-      const tags = buildVelvetPostTags({ id, title: title.trim(), access, priceSats: price, media });
+      const tags = buildVelvetPostTags({ id, title: title.trim(), access, priceSats: price, media, section });
       if (access === 'free') {
         await publish({ kind: VELVET_POST_KIND, content: trimmed, tags });
       } else {
@@ -372,7 +388,7 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
   return (
     <section className="velvet-composer" aria-label="Write a creator post">
       <div className="velvet-composer-head">
-        <span className="eyebrow">NEW POST · 18+</span>
+        <span className="eyebrow">{isGallery ? `NEW ${copy.noun.toUpperCase()} · 18+` : 'NEW POST · 18+'}</span>
         <div className="velvet-access-toggle" role="radiogroup" aria-label="Post access">
           <button type="button" role="radio" aria-checked={access === 'free'} className={access === 'free' ? 'secondary-button selected' : 'secondary-button'} onClick={() => setAccess('free')}>Free</button>
           <button type="button" role="radio" aria-checked={access === 'locked'} className={access === 'locked' ? 'secondary-button selected' : 'secondary-button'} onClick={() => setAccess('locked')}><LockKeyhole size={13} /> Locked</button>
@@ -385,8 +401,8 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
       </label>
 
       <div className="velvet-field">
-        <span>Post</span>
-        <textarea ref={bodyRef} value={body} maxLength={MAX_BODY} rows={4} onChange={(event) => setBody(event.target.value)} placeholder={access === 'free' ? 'Share with everyone.' : 'Only paying fans will be able to read this.'} aria-label="Post text" />
+        <span>{isGallery ? <>Caption <small>(optional)</small></> : 'Post'}</span>
+        <textarea ref={bodyRef} value={body} maxLength={MAX_BODY} rows={isGallery ? 2 : 4} onChange={(event) => setBody(event.target.value)} placeholder={isGallery ? 'Say something about this set.' : access === 'free' ? 'Share with everyone.' : 'Only paying fans will be able to read this.'} aria-label={isGallery ? 'Caption' : 'Post text'} />
         <div className="velvet-tools">
           <Popover open={emojiOpen} onOpenChange={setEmojiOpen}>
             <PopoverTrigger asChild>
@@ -400,10 +416,10 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
               </div>
             </PopoverContent>
           </Popover>
-          <button type="button" className="icon-button" aria-label="Add photo or video" title="Some media servers prohibit adult content, and any server can remove files. Keep your own copy." disabled={!user || isUploading} onClick={() => fileInputRef.current?.click()}>
-            <ImagePlus size={18} />
+          <button type="button" className="icon-button" aria-label={copy.fileLabel} title="Some media servers prohibit adult content, and any server can remove files. Keep your own copy." disabled={!user || isUploading} onClick={() => fileInputRef.current?.click()}>
+            {section === 'videos' ? <Video size={18} /> : <ImagePlus size={18} />}
           </button>
-          <input ref={fileInputRef} className="visually-hidden" type="file" accept="image/*,video/*" aria-label="Choose post media" onChange={(event) => { const file = event.target.files?.[0]; if (file) void addMedia(file); }} />
+          <input ref={fileInputRef} className="visually-hidden" type="file" accept={copy.accept} aria-label={copy.fileLabel} onChange={(event) => { const file = event.target.files?.[0]; if (file) void addMedia(file); }} />
           {isUploading && <span className="velvet-uploading">Uploading…</span>}
         </div>
       </div>
@@ -412,7 +428,7 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
         <ul className="velvet-attachments" aria-label="Attached media">
           {media.map((item, index) => (
             <li key={item.url} className="velvet-attachment">
-              <span>Media {index + 1}{item.mime ? ` · ${item.mime}` : ''}</span>
+              <span>{isGallery ? `${section === 'photos' ? 'Photo' : 'Video'} ${index + 1}` : `Media ${index + 1}`}{item.mime ? ` · ${item.mime}` : ''}</span>
               <button type="button" className="icon-button" aria-label={`Remove media ${index + 1}`} onClick={() => setMedia((current) => current.filter((entry) => entry.url !== item.url))}><X size={14} /></button>
             </li>
           ))}
@@ -440,7 +456,7 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
       {message && <p className="error-message" role="alert">{message}</p>}
       <div className="velvet-composer-actions">
         <button className="primary-button" disabled={!canPublish} onClick={() => void submit()}>
-          {isPending ? 'Publishing…' : `Publish ${access} post`} <ArrowRight size={15} />
+          {isPending ? 'Publishing…' : `Publish ${access} ${copy.noun}`} <ArrowRight size={15} />
         </button>
       </div>
     </section>
@@ -448,30 +464,40 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
 }
 
 /**
- * Creator profile section that lists free and locked posts.
- * `canPost` must be true only for the owner's published creator status. Regular users never see the composer.
+ * Creator profile section that lists posts for one profile section: regular posts,
+ * photos, or videos. `canPost` must be true only for the owner's published creator
+ * status. Regular users never see a composer.
  */
-export function VelvetPostsSection({ pubkey, displayName, canPost }: { pubkey: string; displayName: string; canPost: boolean }) {
+export function VelvetPostsSection({ pubkey, displayName, canPost, section = 'posts' }: { pubkey: string; displayName: string; canPost: boolean; section?: VelvetSection }) {
   const { user } = useCurrentUser();
   const isAuthor = user?.pubkey === pubkey;
   const postsQuery = useCreatorPosts(pubkey);
-  const ownLockedPosts = postsQuery.data?.filter((post) => post.access === 'locked') ?? [];
-  // The owner's client issues access grants for paid fans. Only runs for the owner's own published creator profile.
+  const allPosts = postsQuery.data ?? [];
+  const ownLockedPosts = allPosts.filter((post) => post.access === 'locked');
+  // The owner's client issues access grants for paid fans, across every section.
+  // Only runs for the owner's own published creator profile.
   useGrantIssuer(isAuthor && canPost ? pubkey : undefined, ownLockedPosts);
 
+  const posts = allPosts.filter((post) => post.section === section);
+  const copy = SECTION_COPY[section];
+  const heading = section === 'posts' ? { eyebrow: 'POSTS', title: `From ${displayName}` }
+    : section === 'photos' ? { eyebrow: 'IMAGE GALLERY', title: 'Photos' }
+    : { eyebrow: 'VIDEO GALLERY', title: 'Videos' };
+  const emptyIcon = section === 'videos' ? <Video size={20} /> : section === 'photos' ? <Image size={20} /> : <Radio size={20} />;
+
   return (
-    <section className="profile-section" id="posts">
+    <section className="profile-section" id={section === 'posts' ? 'posts' : section === 'photos' ? 'gallery' : 'videos'}>
       <div className="profile-section-heading">
-        <div><span className="eyebrow">POSTS</span><h2>From {displayName}</h2></div>
+        <div><span className="eyebrow">{heading.eyebrow}</span><h2>{heading.title}</h2></div>
       </div>
-      {isAuthor && canPost && <VelvetPostComposer pubkey={pubkey} />}
-      {isAuthor && canPost && <p className="velvet-composer-note">Media servers are managed in <Link to="/settings">Settings</Link>.</p>}
-      {postsQuery.isPending ? <div className="profile-card-skeleton" /> : postsQuery.data && postsQuery.data.length > 0 ? (
+      {isAuthor && canPost && <VelvetPostComposer key={section} pubkey={pubkey} section={section} />}
+      {isAuthor && canPost && section === 'posts' && <p className="velvet-composer-note">Media servers are managed in <Link to="/settings">Settings</Link>.</p>}
+      {postsQuery.isPending ? <div className="profile-card-skeleton" /> : posts.length > 0 ? (
         <div className="creator-post-list">
-          {postsQuery.data.map((post) => <VelvetPostCard key={post.event.id} post={post} />)}
+          {posts.map((post) => <VelvetPostCard key={post.event.id} post={post} />)}
         </div>
       ) : (
-        <div className="profile-empty"><Radio size={20} /><strong>No posts yet</strong><span>{isAuthor ? 'Publish a free or locked post above.' : 'Posts from this creator will appear here.'}</span></div>
+        <div className="profile-empty">{emptyIcon}<strong>{section === 'posts' ? 'No posts yet' : `No ${copy.noun}s yet`}</strong><span>{isAuthor ? (section === 'posts' ? 'Publish a free or locked post above.' : `Add a ${copy.noun} above. Set it free or locked with a price.`) : section === 'posts' ? 'Posts from this creator will appear here.' : `${heading.title} from this creator will appear here.`}</span></div>
       )}
     </section>
   );

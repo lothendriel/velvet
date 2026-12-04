@@ -12,6 +12,9 @@ export const MAX_PRICE_SATS = 1_000_000;
 
 export type VelvetPostAccess = 'free' | 'locked';
 
+/** Where a post appears on a creator profile. Posts without a `section` tag are regular posts. */
+export type VelvetSection = 'posts' | 'photos' | 'videos';
+
 export interface VelvetMedia {
   url: string;
   /** MIME type, e.g. image/jpeg. */
@@ -31,6 +34,8 @@ export interface VelvetPost {
   id: string;
   title: string;
   access: VelvetPostAccess;
+  /** Profile section: regular posts, the photo gallery, or the video gallery. */
+  section: VelvetSection;
   /** Price in sats for locked posts. */
   priceSats?: number;
   createdAt: number;
@@ -95,6 +100,12 @@ export function parseLockedPayload(plaintext: string): LockedPayload | undefined
   }
 }
 
+/** Read a post's profile section. Anything unknown is treated as a regular post. */
+export function sectionOf(event: NostrEvent): VelvetSection {
+  const section = tagValue(event, 'section');
+  return section === 'photos' || section === 'videos' ? section : 'posts';
+}
+
 /** Build the address of a post: `35421:<author>:<d>`. */
 export function postAddressOf(event: NostrEvent): string {
   return `${VELVET_POST_KIND}:${event.pubkey}:${tagValue(event, 'd') ?? ''}`;
@@ -112,6 +123,7 @@ export function parseVelvetPost(event: NostrEvent): VelvetPost | undefined {
     id: tagValue(event, 'd') ?? event.id,
     title: tagValue(event, 'title') ?? '',
     access,
+    section: sectionOf(event),
     createdAt: event.created_at,
     address: postAddressOf(event),
   };
@@ -160,6 +172,7 @@ export function buildVelvetPostTags(options: {
   access: VelvetPostAccess;
   priceSats?: number;
   media?: VelvetMedia[];
+  section?: VelvetSection;
 }): string[][] {
   const tags: string[][] = [
     ['d', options.id],
@@ -167,6 +180,7 @@ export function buildVelvetPostTags(options: {
     ['client', 'Velvet'],
     ...(options.title ? [['title', options.title]] : []),
     ['access', options.access],
+    ...(options.section && options.section !== 'posts' ? [['section', options.section]] : []),
   ];
   if (options.access === 'locked') {
     tags.push(['price', String(options.priceSats ?? 0), 'sat']);
