@@ -3,6 +3,7 @@ import { useNostr } from '@nostrify/react';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useNostrPublish } from '@/hooks/useNostrPublish';
 import { authorServicePubkey } from '@/components/VelvetUnlock';
+import { RECEIPT_RELAYS } from '@/lib/velvetPayment';
 import {
   VELVET_MESSAGE_PRICE_D,
   VELVET_MESSAGE_PRICE_KIND,
@@ -68,7 +69,7 @@ async function verifyMessages(
   if (!service) return rumors.filter((rumor) => rumor.pubkey === me);
 
   // Every block receipt sent to this creator, from any fan.
-  const receipts = await nostr.query([{ kinds: [9735], '#p': [me], limit: 500 }], { signal });
+  const receipts = await nostr.group(RECEIPT_RELAYS).query([{ kinds: [9735], '#p': [me], limit: 500 }], { signal });
   const blocksByFan = new Map<string, PaidBlock[]>();
   for (const receipt of receipts) {
     const fan = messageFeeFan(receipt, { creatorPubkey: me, priceSats, nostrServicePubkey: service });
@@ -108,7 +109,7 @@ export function useFanBlock(creatorPubkey: string, fanPubkey: string, priceSats:
       if (!priceSats || !user?.signer.nip44) return undefined;
       const service = await authorServicePubkey(nostr, creatorPubkey, signal);
       if (!service) return undefined;
-      const receipts = await nostr.query([{ kinds: [9735], '#p': [creatorPubkey], limit: 500 }], { signal });
+      const receipts = await nostr.group(RECEIPT_RELAYS).query([{ kinds: [9735], '#p': [creatorPubkey], limit: 500 }], { signal });
       const blocks: PaidBlock[] = receipts
         .filter((receipt) => messageFeeFan(receipt, { creatorPubkey, priceSats, nostrServicePubkey: service }) === fanPubkey)
         .map((receipt) => ({ id: receipt.id, startedAt: receipt.created_at }));

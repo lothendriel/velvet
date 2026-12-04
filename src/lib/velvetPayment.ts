@@ -12,6 +12,12 @@ import { assertInvoiceAmount, invoiceCommitsTo } from '@/lib/bolt11';
 import { resolveLnurlPay } from '@/lib/lnurlPay';
 import { VELVET_PURPOSE_TAG } from '@/lib/velvetMessages';
 
+/**
+ * Relays a creator's Lightning service is likely to publish receipts to, in addition to the fan's.
+ * Velvet's default relays are used, so a receipt is found even when one of the relays is down.
+ */
+export const RECEIPT_RELAYS = ['wss://relay.ditto.pub/', 'wss://relay.dreamith.to/', 'wss://relay.primal.net/', 'wss://nos.lol/'];
+
 export interface ProfilePaymentRequest {
   /** The creator receiving the payment. */
   recipientPubkey: string;

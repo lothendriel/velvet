@@ -11,7 +11,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { applyVelvetOverrides } from '@/lib/velvetRelays';
-import { prepareProfileInvoice, payWithWebLN } from '@/lib/velvetPayment';
+import { prepareProfileInvoice, payWithWebLN, RECEIPT_RELAYS } from '@/lib/velvetPayment';
 import { useFanBlock, useMessagePrice, useSendMessage, useSetMessagePrice } from '@/hooks/useVelvetMessages';
 import { authorServicePubkey } from '@/components/VelvetUnlock';
 import { MAX_MESSAGE_PRICE_SATS, MESSAGE_BLOCK_SIZE, MESSAGE_WINDOW_DAYS, VELVET_PURPOSE_MESSAGE, receiptPaysMessageFee } from '@/lib/velvetMessages';
@@ -77,9 +77,14 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
         finish();
         return;
       }
-      const relays = applyVelvetOverrides(config.relayMetadata.relays, config.velvetRelayOverrides ?? {})
-        .filter((relay) => relay.write)
-        .map((relay) => relay.url);
+      // The receipt is published to the relays in the zap request. Include Velvet's defaults as well as
+      // the fan's, so the Lightning service has a relay it can reach.
+      const relays = Array.from(new Set([
+        ...applyVelvetOverrides(config.relayMetadata.relays, config.velvetRelayOverrides ?? {})
+          .filter((relay) => relay.write)
+          .map((relay) => relay.url),
+        ...RECEIPT_RELAYS,
+      ]));
       // Read the creator's Lightning address at send time. The cached author query can be empty
       // when relays were slow on the first load, so fetch the profile again with a longer wait.
       const lightning = await fetchLightningAddress(nostr, pubkey);
@@ -210,7 +215,8 @@ async function findReceipt(
   zapRequestId: string,
 ): Promise<string | undefined> {
   const signal = AbortSignal.timeout(8000);
-  const receipts = await nostr.query([{ kinds: [9735], '#p': [creator], limit: 100 }], { signal });
+  // Read from the fan's relays and Velvet's defaults, so a receipt is found even if one relay is down.
+  const receipts = await nostr.group(RECEIPT_RELAYS).query([{ kinds: [9735], '#p': [creator], limit: 100 }], { signal });
   const serviceKey = await authorServicePubkey(nostr, creator, signal);
   if (!serviceKey) return undefined;
   const match = receipts.find((receipt) => {
