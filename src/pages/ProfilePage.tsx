@@ -12,6 +12,7 @@ import { useAppContext } from '@/hooks/useAppContext';
 import { useNostrPublish } from '@/hooks/useNostrPublish';
 import { useTheme } from '@/hooks/useTheme';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { VelvetPostsSection } from '@/components/VelvetPosts';
 
 const CREATOR_LIST = 'velvet-adult-creators';
 const FAVORITES_LIST = 'velvet-favorite-creators';
@@ -141,13 +142,6 @@ export function ProfilePage({ pubkey }: ProfilePageProps) {
   const favoriteProfiles = new Map((favoritesProfilesQuery.data ?? []).map((event) => [event.pubkey, event]));
   const visibleFavoritePubkeys = profileFavoritePubkeys.slice(0, 100);
 
-  const creatorPostsQuery = useQuery({
-    queryKey: ['velvet-profile-posts', pubkey],
-    queryFn: async ({ signal }) => nostr.query([{ kinds: [1], authors: [pubkey], '#t': ['adultcreator'], limit: 30 }], { signal }),
-    enabled: isCreator,
-    staleTime: 30_000,
-  });
-
   const metadata = authorQuery.data?.metadata;
   const displayName = metadata?.display_name || metadata?.name || `${pubkey.slice(0, 8)}…${pubkey.slice(-6)}`;
   useSeoMeta({ title: `${displayName} — Velvet`, description: metadata?.about || `Nostr profile for ${displayName} on Velvet.` });
@@ -226,10 +220,8 @@ export function ProfilePage({ pubkey }: ProfilePageProps) {
       </section>
 
       {isCreator ? <>
-        <nav className="creator-profile-tabs" aria-label="Creator profile sections"><a className="creator-tab-active" href="#creator-feed"><Radio size={15} /> Feed</a><a href="#gallery"><Image size={15} /> Photos</a><a href="#videos"><Video size={15} /> Videos</a><a href="#live"><Camera size={15} /> Live</a></nav>
-        <section className="profile-section" id="creator-feed"><div className="profile-section-heading"><div><span className="eyebrow">CREATOR NOTES</span><h2>From {displayName}</h2></div></div>
-          {creatorPostsQuery.isPending ? <div className="profile-card-skeleton" /> : (creatorPostsQuery.data ?? []).length > 0 ? <div className="creator-post-list">{(creatorPostsQuery.data ?? []).slice(0, 20).map((event) => <article className="creator-post-card" key={event.id}><span className="eyebrow">{new Date(event.created_at * 1000).toLocaleDateString()}</span><p>{event.content}</p><Link to={`/${nip19.neventEncode({ id: event.id, author: event.pubkey, kind: event.kind })}`}>Open conversation <ArrowRight size={14} /></Link></article>)}</div> : <div className="profile-empty"><Radio size={20} /><strong>No creator notes yet</strong><span>Creator posts will appear here.</span></div>}
-        </section>
+        <nav className="creator-profile-tabs" aria-label="Creator profile sections"><a className="creator-tab-active" href="#posts"><Radio size={15} /> Posts</a><a href="#gallery"><Image size={15} /> Photos</a><a href="#videos"><Video size={15} /> Videos</a><a href="#live"><Camera size={15} /> Live</a></nav>
+        <VelvetPostsSection pubkey={pubkey} displayName={displayName} />
         <section className="profile-section" id="gallery"><div className="profile-section-heading"><div><span className="eyebrow">IMAGE GALLERY</span><h2>Photos</h2></div></div><div className="profile-empty"><Image size={20} /><strong>Photo gallery foundation</strong><span>Creator photo collections will live here. Media publishing and access settings can be added next.</span></div></section>
         <section className="profile-section" id="videos"><div className="profile-section-heading"><div><span className="eyebrow">VIDEO GALLERY</span><h2>Videos</h2></div></div><div className="profile-empty"><Video size={20} /><strong>Video gallery foundation</strong><span>Creator video collections will live here, using Nostr video events.</span></div></section>
         <section className="profile-section" id="live"><div className="profile-section-heading"><div><span className="eyebrow">LIVE SHOWS</span><h2>Live</h2></div></div><div className="profile-empty"><Camera size={20} /><strong>Live show foundation</strong><span>Live activity announcements can use NIP-53. Streaming provider setup is a separate step.</span></div></section>

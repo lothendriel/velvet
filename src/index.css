@@ -569,3 +569,28 @@
   .profile-view-toggle { width:100%; }
   .profile-view-toggle .secondary-button { flex:1 1 auto; }
 }
+
+/* Velvet creator posts */
+.velvet-composer { display:flex; flex-direction:column; gap:12px; padding:18px; margin-bottom:14px; border:1px solid var(--border); border-radius:11px; }
+.velvet-composer-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.velvet-access-toggle { display:flex; gap:6px; }
+.velvet-access-toggle .selected { border-color:var(--primary); color:var(--primary); }
+.velvet-field { display:flex; flex-direction:column; gap:6px; }
+.velvet-field > span { color:var(--foreground); font-size:12px; font-weight:600; }
+.velvet-field small { color:var(--muted-foreground); font-weight:400; }
+.velvet-field input,.velvet-field textarea { width:100%; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:transparent; color:var(--foreground); font:inherit; font-size:13px; }
+.velvet-field input:focus-visible,.velvet-field textarea:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
+.velvet-field textarea { resize:vertical; min-height:96px; }
+.velvet-composer-note { margin:0; color:var(--muted-foreground); font-size:11px; line-height:1.6; }
+.velvet-composer-actions { display:flex; justify-content:flex-end; }
+.velvet-post-card { display:flex; flex-direction:column; gap:8px; }
+.velvet-post-meta { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.velvet-post-title { margin:0; color:var(--foreground); font-size:15px; font-weight:600; }
+.velvet-post-badge { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; font-size:10px; font-weight:650; border:1px solid var(--border); color:var(--muted-foreground); }
+.velvet-post-badge-free { color:var(--primary); }
+.velvet-post-badge-locked { color:var(--foreground); }
+.velvet-post-badge-open { color:var(--primary); margin-bottom:2px; }
+.velvet-post-locked { display:flex; flex-direction:column; align-items:flex-start; gap:4px; padding:14px; border:1px dashed var(--border); border-radius:10px; color:var(--muted-foreground); }
+.velvet-post-locked strong { color:var(--foreground); font-size:12px; }
+.velvet-post-locked span { font-size:11px; }
+.velvet-post-body { margin:0; color:var(--foreground); font-size:12px; line-height:1.7; white-space:pre-wrap; overflow-wrap:anywhere; }
