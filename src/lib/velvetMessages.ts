@@ -23,6 +23,8 @@ export const VELVET_MESSAGE_PRICE_D = 'velvet-message-price';
 /** Tag on a zap request that marks it as a message block payment, not a tip or unlock. */
 export const VELVET_PURPOSE_TAG = 'velvet-purpose';
 export const VELVET_PURPOSE_MESSAGE = 'message';
+/** Client tag on every Velvet message. Inside the encrypted rumor, so other apps can't read it. */
+export const VELVET_CLIENT_TAG = 'Velvet';
 /** Informational tag on a message naming the block receipt. Not trusted; the allocation decides. */
 export const VELVET_RECEIPT_TAG = 'velvet-receipt';
 
@@ -181,7 +183,8 @@ export function buildRumor(options: {
   receiptId?: string;
   createdAt?: number;
 }): ChatRumor {
-  const tags: string[][] = [['p', options.recipientPubkey]];
+  // Tags are encrypted inside the gift wrap. The client tag marks the message as sent on Velvet.
+  const tags: string[][] = [['p', options.recipientPubkey], ['client', VELVET_CLIENT_TAG]];
   if (options.receiptId) tags.push([VELVET_RECEIPT_TAG, options.receiptId]);
   const base = {
     kind: 14 as const,
@@ -225,6 +228,8 @@ export async function unwrapMessage(signer: NostrSigner, wrap: NostrEvent): Prom
     if (seal.kind !== 13) return undefined;
     const rumor = JSON.parse(await signer.nip44.decrypt(seal.pubkey, seal.content)) as ChatRumor;
     if (rumor.kind !== 14 || rumor.pubkey !== seal.pubkey) return undefined;
+    // Only messages sent from Velvet. Other apps' direct messages are ignored.
+    if (!rumor.tags.some(([n, v]) => n === 'client' && v === VELVET_CLIENT_TAG)) return undefined;
     return rumor;
   } catch {
     return undefined;
