@@ -27,6 +27,10 @@ export const VELVET_PURPOSE_MESSAGE = 'message';
 export const VELVET_CLIENT_TAG = 'Velvet';
 /** Informational tag on a message naming the block receipt. Not trusted; the allocation decides. */
 export const VELVET_RECEIPT_TAG = 'velvet-receipt';
+/** Proof tags on a fan's first message of a block (option A): the invoice, its payment hash, and a verify URL. */
+export const VELVET_BLOCK_TAG = 'velvet-block';
+export const VELVET_INVOICE_TAG = 'velvet-invoice';
+export const VELVET_VERIFY_TAG = 'velvet-verify';
 
 /** Fan messages one paid block covers. Creator replies do not count. */
 export const MESSAGE_BLOCK_SIZE = 10;
@@ -99,6 +103,45 @@ export function receiptPaysMessageFee(
 export interface PaidBlock {
   id: string;
   startedAt: number;
+}
+
+/**
+ * Check the proof a fan attached to a message (option A). A proof is valid when the invoice
+ * decodes, charges exactly the block price, and has the payment hash the message names.
+ * Settlement is checked separately, by the caller, against the invoice's verify URL.
+ *
+ * Returns the block the proof opens: its key (payment hash) and start time (the invoice's
+ * own timestamp, which the invoice signature covers), or undefined when the proof is invalid.
+ */
+export function blockFromProof(
+  rumor: ChatRumor,
+  options: { priceSats: number },
+  decode: (invoice: string) => { amountMsat: number | null; paymentHash?: string; timestamp: number },
+): { key: string; startedAt: number; verifyUrl?: string } | undefined {
+  const block = rumor.tags.find(([n]) => n === VELVET_BLOCK_TAG)?.[1]?.toLowerCase();
+  const invoice = rumor.tags.find(([n]) => n === VELVET_INVOICE_TAG)?.[1];
+  const verifyUrl = rumor.tags.find(([n]) => n === VELVET_VERIFY_TAG)?.[1];
+  if (!block || !invoice) return undefined;
+  let decoded: ReturnType<typeof decode>;
+  try {
+    decoded = decode(invoice);
+  } catch {
+    return undefined;
+  }
+  // The invoice must charge exactly the block price, and must be the one this block names.
+  if (decoded.amountMsat !== options.priceSats * 1000) return undefined;
+  if (!decoded.paymentHash || decoded.paymentHash.toLowerCase() !== block) return undefined;
+  // Only an https verify URL is accepted. The caller uses it to confirm settlement.
+  let safeVerify: string | undefined;
+  if (verifyUrl) {
+    try {
+      const parsed = new URL(verifyUrl);
+      if (parsed.protocol === 'https:') safeVerify = parsed.toString();
+    } catch {
+      safeVerify = undefined;
+    }
+  }
+  return { key: block, startedAt: decoded.timestamp, verifyUrl: safeVerify };
 }
 
 /** A fan message, reduced to what the allocation needs. */
@@ -186,11 +229,18 @@ export function buildRumor(options: {
   recipientPubkey: string;
   content: string;
   receiptId?: string;
+  /** Proof for a new block: the invoice, its payment hash, and the verify URL. Only on a block's first message. */
+  proof?: { invoice: string; paymentHash: string; verifyUrl?: string };
   createdAt?: number;
 }): ChatRumor {
   // Tags are encrypted inside the gift wrap. The client tag marks the message as sent on Velvet.
   const tags: string[][] = [['p', options.recipientPubkey], ['client', VELVET_CLIENT_TAG]];
   if (options.receiptId) tags.push([VELVET_RECEIPT_TAG, options.receiptId]);
+  if (options.proof) {
+    tags.push([VELVET_BLOCK_TAG, options.proof.paymentHash]);
+    tags.push([VELVET_INVOICE_TAG, options.proof.invoice]);
+    if (options.proof.verifyUrl) tags.push([VELVET_VERIFY_TAG, options.proof.verifyUrl]);
+  }
   const base = {
     kind: 14 as const,
     pubkey: options.senderPubkey,

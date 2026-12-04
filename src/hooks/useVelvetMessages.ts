@@ -2,17 +2,16 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNostr } from '@nostrify/react';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useNostrPublish } from '@/hooks/useNostrPublish';
-import { authorServicePubkey } from '@/components/VelvetUnlock';
-import { RECEIPT_RELAYS } from '@/lib/velvetPayment';
+import { invoiceSettled } from '@/lib/velvetPayment';
+import { decodeBolt11 } from '@/lib/bolt11';
 import {
   VELVET_MESSAGE_PRICE_D,
   VELVET_MESSAGE_PRICE_KIND,
-  VELVET_RECEIPT_TAG,
   allocateMessages,
+  blockFromProof,
   buildMessagePriceTags,
   buildRumor,
   giftWrapMessage,
-  messageFeeFan,
   otherParty,
   parseMessagePrice,
   unwrapMessage,
@@ -65,35 +64,49 @@ async function verifyMessages(
   const priceSats = parseMessagePrice(events[0], me);
   if (!priceSats) return rumors;
 
-  const service = await authorServicePubkey(nostr, me, signal);
-  if (!service) return rumors.filter((rumor) => rumor.pubkey === me);
-
-  // Every block receipt sent to this creator, from any fan.
-  const receipts = await nostr.group(RECEIPT_RELAYS).query([{ kinds: [9735], '#p': [me], limit: 500 }], { signal });
-  const blocksByFan = new Map<string, PaidBlock[]>();
-  for (const receipt of receipts) {
-    const fan = messageFeeFan(receipt, { creatorPubkey: me, priceSats, nostrServicePubkey: service });
-    if (!fan) continue;
-    blocksByFan.set(fan, [...(blocksByFan.get(fan) ?? []), { id: receipt.id, startedAt: receipt.created_at }]);
-  }
-
-  // Group the fan messages per fan, then keep only the ones each fan's blocks cover.
-  const allowed = new Set<string>();
+  // Group the fan messages per fan. Creator replies are always kept and never count.
   const fanMessages = new Map<string, ChatRumor[]>();
   for (const rumor of rumors) {
     if (rumor.pubkey === me) continue;
     fanMessages.set(rumor.pubkey, [...(fanMessages.get(rumor.pubkey) ?? []), rumor]);
   }
-  for (const [fan, messages] of fanMessages) {
+
+  // Each fan's blocks come from the proofs in their own messages, not from relay receipts.
+  // A block counts once, keyed by its payment hash, and only when the invoice is settled.
+  const allowed = new Set<string>();
+  for (const messages of fanMessages.values()) {
+    const blocks: PaidBlock[] = [];
+    const seen = new Set<string>();
+    for (const rumor of messages) {
+      const proof = blockFromProof(rumor, { priceSats }, decodeBolt11);
+      if (!proof || seen.has(proof.key)) continue;
+      if (!proof.verifyUrl) continue;
+      const settled = await invoiceSettledCached(proof.verifyUrl, proof.key).catch(() => false);
+      if (!settled) continue;
+      seen.add(proof.key);
+      blocks.push({ id: proof.key, startedAt: proof.startedAt });
+    }
     const result = allocateMessages(
       messages.map((rumor) => ({ id: rumor.id, createdAt: rumor.created_at })),
-      blocksByFan.get(fan) ?? [],
+      blocks,
       now,
     );
     for (const id of result.allowed) allowed.add(id);
   }
 
   return rumors.filter((rumor) => rumor.pubkey === me || allowed.has(rumor.id));
+}
+
+/** Settlement results by payment hash. A settled invoice stays settled, so it is cached for the session. */
+const settledCache = new Map<string, Promise<boolean>>();
+
+function invoiceSettledCached(verifyUrl: string, paymentHash: string): Promise<boolean> {
+  let result = settledCache.get(paymentHash);
+  if (!result) {
+    result = invoiceSettled(verifyUrl);
+    settledCache.set(paymentHash, result);
+  }
+  return result;
 }
 
 /**
@@ -107,12 +120,6 @@ export function useFanBlock(creatorPubkey: string, fanPubkey: string, priceSats:
     queryKey: ['velvet-fan-block', creatorPubkey, fanPubkey, priceSats ?? 0],
     queryFn: async ({ signal }) => {
       if (!priceSats || !user?.signer.nip44) return undefined;
-      const service = await authorServicePubkey(nostr, creatorPubkey, signal);
-      if (!service) return undefined;
-      const receipts = await nostr.group(RECEIPT_RELAYS).query([{ kinds: [9735], '#p': [creatorPubkey], limit: 500 }], { signal });
-      const blocks: PaidBlock[] = receipts
-        .filter((receipt) => messageFeeFan(receipt, { creatorPubkey, priceSats, nostrServicePubkey: service }) === fanPubkey)
-        .map((receipt) => ({ id: receipt.id, startedAt: receipt.created_at }));
 
       // The fan's own sent messages: wrapped to themselves, so they are in their inbox.
       const wraps = await nostr.query([{ kinds: [1059], '#p': [fanPubkey], limit: 500 }], { signal });
@@ -120,6 +127,18 @@ export function useFanBlock(creatorPubkey: string, fanPubkey: string, priceSats:
       for (const wrap of wraps) {
         const rumor = await unwrapMessage(user.signer, wrap);
         if (rumor && rumor.pubkey === fanPubkey && otherParty(rumor, fanPubkey) === creatorPubkey) sent.push(rumor);
+      }
+
+      // Count blocks the same way the creator does: from the proofs in the messages, each settled once.
+      const blocks: PaidBlock[] = [];
+      const seen = new Set<string>();
+      for (const rumor of sent) {
+        const proof = blockFromProof(rumor, { priceSats }, decodeBolt11);
+        if (!proof || seen.has(proof.key) || !proof.verifyUrl) continue;
+        const settled = await invoiceSettledCached(proof.verifyUrl, proof.key).catch(() => false);
+        if (!settled) continue;
+        seen.add(proof.key);
+        blocks.push({ id: proof.key, startedAt: proof.startedAt });
       }
       return allocateMessages(
         sent.map((rumor) => ({ id: rumor.id, createdAt: rumor.created_at })),
@@ -182,9 +201,10 @@ export function useSendMessage() {
   const { nostr } = useNostr();
   const { user } = useCurrentUser();
   const queryClient = useQueryClient();
-  return async (recipient: string, content: string, receiptId?: string) => {
+  return async (recipient: string, content: string, proof?: { invoice: string; paymentHash: string; verifyUrl?: string }) => {
     if (!user?.signer.nip44) throw new Error('Log in with a signer that supports NIP-44 to send messages.');
-    const rumor = buildRumor({ senderPubkey: user.pubkey, recipientPubkey: recipient, content, receiptId });
+    // A payment proof is attached only to the first message of a newly paid block.
+    const rumor = buildRumor({ senderPubkey: user.pubkey, recipientPubkey: recipient, content, proof });
     // Send to the recipient, and keep a copy wrapped to ourselves so our own history shows it.
     const toRecipient = await giftWrapMessage(user.signer, recipient, rumor);
     const toSelf = await giftWrapMessage(user.signer, user.pubkey, rumor);

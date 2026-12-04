@@ -13,8 +13,7 @@ import { Label } from '@/components/ui/label';
 import { applyVelvetOverrides } from '@/lib/velvetRelays';
 import { prepareProfileInvoice, payWithWebLN, invoiceSettled, RECEIPT_RELAYS } from '@/lib/velvetPayment';
 import { useFanBlock, useMessagePrice, useSendMessage, useSetMessagePrice } from '@/hooks/useVelvetMessages';
-import { authorServicePubkey } from '@/components/VelvetUnlock';
-import { MAX_MESSAGE_PRICE_SATS, MESSAGE_BLOCK_SIZE, MESSAGE_WINDOW_DAYS, VELVET_PURPOSE_MESSAGE, receiptPaysMessageFee } from '@/lib/velvetMessages';
+import { MAX_MESSAGE_PRICE_SATS, MESSAGE_BLOCK_SIZE, MESSAGE_WINDOW_DAYS, VELVET_PURPOSE_MESSAGE } from '@/lib/velvetMessages';
 
 /** How long to wait for the fee receipt after an invoice is shown. */
 const RECEIPT_WAIT_MS = 3 * 60 * 1000;
@@ -42,7 +41,7 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const [copied, setCopied] = useState(false);
   const [waitingForPayment, setWaitingForPayment] = useState(false);
   // A payment whose receipt has not been found yet. Kept so the fan can check again without paying twice.
-  const [pending, setPending] = useState<{ paymentHash: string; verifyUrl?: string; zapRequestId: string; body: string; amount: number } | undefined>();
+  const [pending, setPending] = useState<{ invoice: string; paymentHash: string; verifyUrl?: string; zapRequestId: string; body: string; amount: number } | undefined>();
   const [waitingExpired, setWaitingExpired] = useState(false);
   const cancelRef = useRef(false);
 
@@ -56,28 +55,18 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const canSend = text.trim().length > 0 && !busy && !pending;
   const fanBlock = useFanBlock(pubkey, user.pubkey, priceSats);
   const remaining = fanBlock.data?.active?.remaining;
-  const activeBlockId = fanBlock.data?.active?.id;
 
   /**
    * Wait until this payment is settled. Asks the Lightning service directly (LUD-21 verify) when it
    * offers a verify URL, which does not depend on relays. Falls back to the receipt search otherwise.
    * Returns an identifier for the payment, or undefined when the wait ends.
    */
-  const waitForPayment = async (payment: { paymentHash: string; verifyUrl?: string; zapRequestId: string }): Promise<string | undefined> => {
+  const waitForPayment = async (payment: { paymentHash: string; verifyUrl: string }): Promise<string | undefined> => {
     const deadline = Date.now() + RECEIPT_WAIT_MS;
     while (Date.now() < deadline && !cancelRef.current) {
-      if (payment.verifyUrl) {
-        // Trust the service's answer about this invoice. A failed check is retried, not treated as unpaid.
-        const settled = await invoiceSettled(payment.verifyUrl).catch(() => false);
-        if (settled) return payment.paymentHash;
-      } else {
-        const found = await findReceipt(nostr, pubkey, user.pubkey, priceSats ?? 0, payment.zapRequestId)
-          .catch((error: unknown) => {
-            console.warn('Velvet: receipt lookup failed, will retry', error);
-            return undefined;
-          });
-        if (found) return found;
-      }
+      // Trust the service's answer about this invoice. A failed check is retried, not treated as unpaid.
+      const settled = await invoiceSettled(payment.verifyUrl).catch(() => false);
+      if (settled) return payment.paymentHash;
       await new Promise((resolve) => setTimeout(resolve, RECEIPT_POLL_MS));
     }
     return undefined;
@@ -90,7 +79,8 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
     try {
       // Free-message creators need no payment. A paid block with messages left needs none either.
       if (!isPaid || (remaining !== undefined && remaining > 0)) {
-        await send(pubkey, body, activeBlockId);
+        // A message inside an open block carries no new proof. The block is already paid.
+        await send(pubkey, body);
         finish();
         return;
       }
@@ -116,6 +106,12 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
         relays,
       });
 
+      // A block is counted only when its invoice can be verified (see blockFromProof). Refuse before the
+      // fan pays, so they are never charged for a block the creator's inbox cannot count.
+      if (!prepared.verifyUrl) {
+        throw new Error("This creator's Lightning service does not offer payment verification, so messages cannot be sent for it right now. Nothing was charged.");
+      }
+
       // Pay straight from a connected wallet when one is available. Otherwise show the invoice.
       const paidByWallet = (activeNWC || webln) ? await payWithWebLN(webln, prepared.invoice).catch(() => false) : false;
       if (!paidByWallet) {
@@ -124,16 +120,16 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
       }
       setWaitingForPayment(true);
       // Keep this payment so a paid invoice can be checked again without creating a new one.
-      const payment = { paymentHash: prepared.paymentHash, verifyUrl: prepared.verifyUrl, zapRequestId: prepared.zapRequest.id };
-      setPending({ ...payment, body, amount: priceSats });
+      const payment = { paymentHash: prepared.paymentHash, verifyUrl: prepared.verifyUrl };
+      setPending({ ...payment, invoice: prepared.invoice, zapRequestId: prepared.zapRequest.id, body, amount: priceSats });
 
-      const paidRef = await waitForPayment(payment);
+      const paidRef = await waitForPayment({ paymentHash: payment.paymentHash, verifyUrl: payment.verifyUrl });
       if (!paidRef) {
         // The message is not lost. The fan can check again with the same payment, and should not pay again.
         setWaitingExpired(true);
         return;
       }
-      await send(pubkey, body, paidRef);
+      await send(pubkey, body, { invoice: prepared.invoice, paymentHash: prepared.paymentHash, verifyUrl: prepared.verifyUrl });
       setPending(undefined);
       finish();
     } catch (error) {
@@ -150,14 +146,12 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
     setBusy(true);
     try {
       // Check the same payment again. The service's answer counts, not the relays.
-      const settled = pending.verifyUrl
-        ? await invoiceSettled(pending.verifyUrl).catch(() => false)
-        : (await findReceipt(nostr, pubkey, user.pubkey, pending.amount, pending.zapRequestId).catch(() => undefined)) !== undefined;
+      const settled = pending.verifyUrl ? await invoiceSettled(pending.verifyUrl).catch(() => false) : false;
       if (!settled) {
         toast({ title: 'Payment not found yet', description: 'Your payment is not visible to Velvet yet. Wait a minute and check again. Do not pay a second time.' });
         return;
       }
-      await send(pubkey, pending.body, pending.paymentHash);
+      await send(pubkey, pending.body, { invoice: pending.invoice, paymentHash: pending.paymentHash, verifyUrl: pending.verifyUrl });
       setPending(undefined);
       setWaitingExpired(false);
       setWaitingForPayment(false);
@@ -267,44 +261,6 @@ export async function fetchLightningAddress(
   const lud06 = typeof metadata.lud06 === 'string' && metadata.lud06.trim() ? metadata.lud06.trim() : undefined;
   if (!lud16 && !lud06) throw new Error("This creator has no Lightning address on their profile.");
   return { lud16, lud06 };
-}
-
-/** Find a fee receipt for this exact message zap request. Returns the receipt id, or undefined. */
-async function findReceipt(
-  nostr: ReturnType<typeof useNostr>['nostr'],
-  creator: string,
-  fan: string,
-  priceSats: number,
-  zapRequestId: string,
-): Promise<string | undefined> {
-  const signal = AbortSignal.timeout(8000);
-  // Read from the fan's relays and Velvet's defaults, so a receipt is found even if one relay is down.
-  // Search both the receipt relays and the app's default pool, and merge by id. A receipt published
-  // to any relay we read is then visible.
-  const filter = [{ kinds: [9735], '#p': [creator], limit: 500 }];
-  const [fromGroup, fromPool] = await Promise.all([
-    nostr.group(RECEIPT_RELAYS).query(filter, { signal }).catch(() => []),
-    nostr.query(filter, { signal }).catch(() => []),
-  ]);
-  const byId = new Map([...fromGroup, ...fromPool].map((receipt) => [receipt.id, receipt]));
-  const receipts = Array.from(byId.values());
-  const serviceKey = await authorServicePubkey(nostr, creator, signal);
-  console.info(`Velvet: found ${receipts.length} receipt(s) for creator; service key ${serviceKey ? serviceKey.slice(0, 8) + '…' : 'MISSING'}`);
-  if (!serviceKey) return undefined;
-  const match = receipts.find((receipt) => {
-    if (!receiptPaysMessageFee(receipt, { creatorPubkey: creator, fanPubkey: fan, priceSats, nostrServicePubkey: serviceKey })) return false;
-    // The receipt must come from this exact zap request, not any earlier one.
-    const description = receipt.tags.find(([n]) => n === 'description')?.[1];
-    try {
-      return (JSON.parse(description ?? '') as { id?: string }).id === zapRequestId;
-    } catch {
-      return false;
-    }
-  });
-  if (!match) {
-    console.info(`Velvet: no receipt matches zap request ${zapRequestId.slice(0, 8)}… for ${priceSats} sats`);
-  }
-  return match?.id;
 }
 
 /** Creator-only control: set the message price. Save 0 is not allowed. Messages are paid, so a price is required. */
