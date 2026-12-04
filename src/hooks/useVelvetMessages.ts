@@ -131,6 +131,62 @@ async function makeBlockChecker(
   };
 }
 
+/** Storage key for the last known block state of one fan with one creator at one price. */
+function blockCacheKey(creatorPubkey: string, fanPubkey: string, priceSats: number | undefined): string {
+  return `velvet:fan-block:${creatorPubkey}:${fanPubkey}:${priceSats ?? 0}`;
+}
+
+interface CachedBlock {
+  remaining: number;
+  expiresAt: number;
+  savedAt: number;
+}
+
+/**
+ * The last known block state, for display only. It shows the right label while the live check runs.
+ * It is never used to decide whether a send is free: the send path always waits for the live check.
+ * An expired or missing entry is ignored.
+ */
+function readCachedBlock(creatorPubkey: string, fanPubkey: string, priceSats: number | undefined): { active?: { remaining: number; expiresAt: number } } | undefined {
+  if (!priceSats || !creatorPubkey || !fanPubkey) return undefined;
+  try {
+    const raw = localStorage.getItem(blockCacheKey(creatorPubkey, fanPubkey, priceSats));
+    if (!raw) return undefined;
+    const cached = JSON.parse(raw) as CachedBlock;
+    if (typeof cached.remaining !== 'number' || typeof cached.expiresAt !== 'number') return undefined;
+    if (cached.expiresAt <= Math.floor(Date.now() / 1000)) return undefined;
+    return { active: { remaining: cached.remaining, expiresAt: cached.expiresAt } };
+  } catch {
+    return undefined;
+  }
+}
+
+function readCachedBlockTime(creatorPubkey: string, fanPubkey: string, priceSats: number | undefined): number | undefined {
+  if (!priceSats || !creatorPubkey || !fanPubkey) return undefined;
+  try {
+    const raw = localStorage.getItem(blockCacheKey(creatorPubkey, fanPubkey, priceSats));
+    if (!raw) return undefined;
+    return (JSON.parse(raw) as CachedBlock).savedAt;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeCachedBlock(creatorPubkey: string, fanPubkey: string, priceSats: number | undefined, result: { active?: { remaining: number; expiresAt: number } }): void {
+  if (!priceSats) return;
+  try {
+    const key = blockCacheKey(creatorPubkey, fanPubkey, priceSats);
+    if (!result.active) {
+      localStorage.removeItem(key);
+      return;
+    }
+    const entry: CachedBlock = { remaining: result.active.remaining, expiresAt: result.active.expiresAt, savedAt: Date.now() };
+    localStorage.setItem(key, JSON.stringify(entry));
+  } catch {
+    // Storage can be unavailable (private mode, full). The live check still works without it.
+  }
+}
+
 /**
  * The fan's own view of their paid block with a creator: how many messages remain in the active block.
  * Uses the same allocation rule as the creator's inbox, applied to the fan's sent messages.
@@ -140,6 +196,9 @@ export function useFanBlock(creatorPubkey: string, fanPubkey: string, priceSats:
   const { user } = useCurrentUser();
   return useQuery({
     queryKey: ['velvet-fan-block', creatorPubkey, fanPubkey, priceSats ?? 0],
+    // Start from the last known state, so a page reload does not flash the pay button before the check finishes.
+    initialData: () => readCachedBlock(creatorPubkey, fanPubkey, priceSats),
+    initialDataUpdatedAt: () => readCachedBlockTime(creatorPubkey, fanPubkey, priceSats),
     queryFn: async ({ signal }) => {
       if (!priceSats || !user?.signer.nip44) return undefined;
 
@@ -161,11 +220,13 @@ export function useFanBlock(creatorPubkey: string, fanPubkey: string, priceSats:
         seen.add(block.key);
         blocks.push({ id: block.key, startedAt: block.startedAt });
       }
-      return allocateMessages(
+      const result = allocateMessages(
         sent.map((rumor) => ({ id: rumor.id, createdAt: rumor.created_at })),
         blocks,
         Math.floor(Date.now() / 1000),
       );
+      writeCachedBlock(creatorPubkey, fanPubkey, priceSats, result);
+      return result;
     },
     enabled: Boolean(creatorPubkey && fanPubkey && priceSats && user?.signer.nip44),
     staleTime: 10_000,

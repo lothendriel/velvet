@@ -43,8 +43,12 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
 
   const priceSats = price.data;
   const isPaid = priceSats !== undefined;
+  // Until the price and the fan's block are both known, the composer cannot decide whether a send is free.
+  // Keep it disabled rather than guessing, so a click during load can never skip payment.
+  // An error on the block check counts as "known": the fan then gets the pay path, never a free send.
+  const stateReady = price.isSuccess && (!isPaid || fanBlock.isSuccess || fanBlock.isError);
   // While a payment is pending, send is blocked, so a second click cannot create a second invoice.
-  const canSend = text.trim().length > 0 && !busy && !pending;
+  const canSend = text.trim().length > 0 && !busy && !pending && stateReady;
   const fanBlock = useFanBlock(pubkey, user.pubkey, priceSats);
   const remaining = fanBlock.data?.active?.remaining;
 
@@ -54,7 +58,9 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
     setBusy(true);
     try {
       // Free-message creators need no payment. A paid block with messages left needs none either.
-      if (!isPaid || (remaining !== undefined && remaining > 0)) {
+      // Decide from a fresh live check, never from the saved display state, so a stale cache cannot allow a free send.
+      const live = isPaid ? await fanBlock.refetch().then((result) => result.data?.active?.remaining) : undefined;
+      if (!isPaid || (live !== undefined && live > 0)) {
         // A message inside an open block carries no new proof. The block is already paid.
         await send(pubkey, body);
         finish();
@@ -155,9 +161,11 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
       <div className="flex items-center justify-between gap-2">
         <Button onClick={() => void submit()} disabled={!canSend}>
           {busy ? <Loader2 className="spin" size={14} /> : <Send size={14} />}
-          {!isPaid || (remaining ?? 0) > 0
-            ? 'Send message'
-            : `Pay ${priceSats.toLocaleString()} sats for ${MESSAGE_BLOCK_SIZE} messages and send`}
+          {!stateReady
+            ? 'Checking…'
+            : !isPaid || (remaining ?? 0) > 0
+              ? 'Send message'
+              : `Pay ${priceSats.toLocaleString()} sats for ${MESSAGE_BLOCK_SIZE} messages and send`}
         </Button>
         {sent && <span className="text-sm text-muted-foreground">Message sent.</span>}
       </div>
