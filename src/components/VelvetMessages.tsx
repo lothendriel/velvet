@@ -43,13 +43,14 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
 
   const priceSats = price.data;
   const isPaid = priceSats !== undefined;
+  // Hooks must run before anything reads their results.
+  const fanBlock = useFanBlock(pubkey, user.pubkey, priceSats);
   // Until the price and the fan's block are both known, the composer cannot decide whether a send is free.
   // Keep it disabled rather than guessing, so a click during load can never skip payment.
   // An error on the block check counts as "known": the fan then gets the pay path, never a free send.
   const stateReady = price.isSuccess && (!isPaid || fanBlock.isSuccess || fanBlock.isError);
   // While a payment is pending, send is blocked, so a second click cannot create a second invoice.
   const canSend = text.trim().length > 0 && !busy && !pending && stateReady;
-  const fanBlock = useFanBlock(pubkey, user.pubkey, priceSats);
   const remaining = fanBlock.data?.active?.remaining;
 
   const submit = async () => {
@@ -170,7 +171,7 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
         {sent && <span className="text-sm text-muted-foreground">Message sent.</span>}
       </div>
 
-      {invoice && (
+      {invoice && priceSats !== undefined && (
         <div className="grid min-w-0 gap-2">
           <p className="text-sm text-muted-foreground">Pay exactly {priceSats.toLocaleString()} sats with any Lightning wallet. Your message sends once payment is confirmed.</p>
           {qrUrl && <img src={qrUrl} alt="Lightning invoice QR code" className="mx-auto h-auto w-full max-w-[240px] rounded-lg" />}
