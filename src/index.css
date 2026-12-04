@@ -626,6 +626,8 @@
 .velvet-reaction:active { transform:scale(.96); }
 .velvet-reaction:focus-visible { outline:2px solid var(--ring, var(--primary)); outline-offset:2px; }
 .velvet-reaction:disabled { cursor:default; }
+.velvet-reaction-count { font-size:12px; font-weight:600; color:var(--muted-foreground); font-variant-numeric:tabular-nums; min-width:1ch; }
+.velvet-reaction-active .velvet-reaction-count { color:var(--foreground); }
 .velvet-reaction-active { border-color:var(--primary); background:color-mix(in srgb, var(--primary) 18%, transparent); }
 .velvet-action { display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 10px; border:0; border-radius:8px; background:transparent; color:var(--muted-foreground); font-size:12px; font-weight:550; cursor:pointer; transition:color .15s ease, background-color .15s ease; }
 .velvet-action:hover { color:var(--foreground); background:var(--muted); }

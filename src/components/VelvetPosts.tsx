@@ -9,6 +9,7 @@ import { useAuthor } from '@/hooks/useAuthor';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useNostrPublish } from '@/hooks/useNostrPublish';
 import { useUploadFile } from '@/hooks/useUploadFile';
+import { useInvalidateReactions, useVelvetReactions } from '@/hooks/useVelvetReactions';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
   AlertDialog,
@@ -188,8 +189,11 @@ function PostActions({ post, isAuthor }: { post: VelvetPost; isAuthor: boolean }
   const queryClient = useQueryClient();
   const [replying, setReplying] = useState(false);
   const [reply, setReply] = useState('');
-  const [reacted, setReacted] = useState<Set<string>>(() => new Set());
   const [message, setMessage] = useState('');
+  const reactions = useVelvetReactions(post.event.id, post.event.pubkey);
+  const invalidateReactions = useInvalidateReactions();
+  const counts = reactions.data?.counts ?? {};
+  const mine = reactions.data?.mine ?? new Set<string>();
 
   // Simple reactions, published as standard NIP-25 kind 7 events with the emoji as content.
   const REACTIONS: { emoji: string; label: string }[] = [
@@ -199,11 +203,12 @@ function PostActions({ post, isAuthor }: { post: VelvetPost; isAuthor: boolean }
   ];
 
   const react = async (emoji: string) => {
-    if (!user || reacted.has(emoji)) return;
+    if (!user || mine.has(emoji)) return;
     setMessage('');
     try {
       await publish({ kind: 7, content: emoji, tags: [['e', post.event.id], ['p', post.event.pubkey], ['a', post.address], ['k', String(VELVET_POST_KIND)]] });
-      setReacted((current) => new Set(current).add(emoji));
+      // Refresh from relays so the count and the "reacted" state come from the same source a refresh would use.
+      await invalidateReactions(post.event.id);
     } catch {
       setMessage('Reaction did not publish. Check your relay connection.');
     }
@@ -243,18 +248,20 @@ function PostActions({ post, isAuthor }: { post: VelvetPost; isAuthor: boolean }
       <div className="velvet-action-row">
         <div className="velvet-reactions" role="group" aria-label="React to this post">
           {REACTIONS.map(({ emoji, label }) => {
-            const done = reacted.has(emoji);
+            const done = mine.has(emoji);
+            const count = counts[emoji] ?? 0;
             return (
               <button
                 key={emoji}
                 type="button"
                 className={`velvet-reaction ${done ? 'velvet-reaction-active' : ''}`}
                 onClick={() => void react(emoji)}
-                disabled={done || isPending}
-                aria-label={done ? `${label} reaction sent` : `React with ${label.toLowerCase()}`}
+                disabled={done || isPending || reactions.isPending}
+                aria-label={`${label} reaction, ${count} ${count === 1 ? 'person' : 'people'}${done ? ', you reacted' : ''}`}
                 aria-pressed={done}
               >
                 <span aria-hidden="true">{emoji}</span>
+                <span className="velvet-reaction-count" aria-hidden="true">{count}</span>
               </button>
             );
           })}
