@@ -35,7 +35,8 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
   const [qrUrl, setQrUrl] = useState('');
   const [copied, setCopied] = useState(false);
   // A payment waiting for its preimage. Kept so the fan can paste it in without paying twice.
-  const [pending, setPending] = useState<{ invoice: string; paymentHash: string; verifyUrl: string; body: string; amount: number } | undefined>();
+  // `preimage` is set when the wallet already paid, so a failed send can retry without paying again.
+  const [pending, setPending] = useState<{ invoice: string; paymentHash: string; verifyUrl: string; body: string; amount: number; preimage?: string } | undefined>();
   const [preimageText, setPreimageText] = useState('');
   const [preimageError, setPreimageError] = useState('');
 
@@ -87,7 +88,15 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
         result = await payWithWebLN(webln, invoice.invoice).catch(() => undefined);
       }
       if (result?.preimage && isValidProof(invoice.paymentHash, result.preimage)) {
-        await send(pubkey, body, { invoice: invoice.invoice, paymentHash: invoice.paymentHash, preimage: result.preimage, verifyUrl: invoice.verifyUrl });
+        // The money has moved. If the send fails, keep the proof so the fan can retry without paying again.
+        const proof = { invoice: invoice.invoice, paymentHash: invoice.paymentHash, preimage: result.preimage, verifyUrl: invoice.verifyUrl };
+        try {
+          await send(pubkey, body, proof);
+        } catch (error) {
+          setPending({ invoice: proof.invoice, paymentHash: proof.paymentHash, verifyUrl: proof.verifyUrl, body, amount: priceSats, preimage: proof.preimage });
+          toast({ title: 'Payment made, message not sent', description: 'Your payment is saved. Use "Send with this proof" to retry without paying again.', variant: 'destructive' });
+          return;
+        }
         finish();
         return;
       }
@@ -109,7 +118,8 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
    */
   const confirmPreimage = async () => {
     if (!pending) return;
-    const preimage = preimageText.trim().toLowerCase();
+    // A proof already held from a paid wallet is reused as is. Otherwise the fan pastes it.
+    const preimage = pending.preimage ?? preimageText.trim().toLowerCase();
     if (!isValidProof(pending.paymentHash, preimage)) {
       setPreimageError("That is not the payment's proof. Copy the 'preimage' or 'payment proof' from your wallet's details for this payment.");
       return;
@@ -187,25 +197,33 @@ export function MessageCreatorPanel({ pubkey }: { pubkey: string }) {
       )}
       {pending && (
         <div role="group" aria-label="Enter payment proof" className="grid gap-2 rounded-md border p-3 text-sm">
-          <p><strong>Enter the payment proof.</strong> Your wallet did not confirm the payment to Velvet. Find the payment in your wallet’s history, and copy its <em>preimage</em> or <em>payment proof</em> (a 64-character hex code). Paste it below. Your message of {pending.amount.toLocaleString()} sats is saved and has not been sent.</p>
-          <Label htmlFor="velvet-preimage">Payment proof (preimage)</Label>
-          <Input
-            id="velvet-preimage"
-            value={preimageText}
-            onChange={(event) => { setPreimageText(event.target.value); setPreimageError(''); }}
-            placeholder="64 hex characters"
-            autoComplete="off"
-            spellCheck={false}
-            aria-invalid={preimageError !== ''}
-            aria-describedby={preimageError ? 'velvet-preimage-error' : undefined}
-          />
-          {preimageError && <small id="velvet-preimage-error" className="text-destructive">{preimageError}</small>}
+          {pending.preimage ? (
+            <p><strong>Your payment of {pending.amount.toLocaleString()} sats went through, but the message was not sent.</strong> Retry to send it. You will not be charged again.</p>
+          ) : (
+            <p><strong>Enter the payment proof.</strong> Your wallet did not confirm the payment to Velvet. Find the payment in your wallet’s history, and copy its <em>preimage</em> or <em>payment proof</em> (a 64-character hex code). Paste it below. Your message of {pending.amount.toLocaleString()} sats is saved and has not been sent.</p>
+          )}
+          {!pending.preimage && (
+            <>
+              <Label htmlFor="velvet-preimage">Payment proof (preimage)</Label>
+              <Input
+                id="velvet-preimage"
+                value={preimageText}
+                onChange={(event) => { setPreimageText(event.target.value); setPreimageError(''); }}
+                placeholder="64 hex characters"
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={preimageError !== ''}
+                aria-describedby={preimageError ? 'velvet-preimage-error' : undefined}
+              />
+              {preimageError && <small id="velvet-preimage-error" className="text-destructive">{preimageError}</small>}
+            </>
+          )}
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => void confirmPreimage()} disabled={busy || preimageText.trim() === ''}>
-              {busy ? <Loader2 className="spin" size={14} /> : null} Send with this proof
+            <Button size="sm" onClick={() => void confirmPreimage()} disabled={busy || (!pending.preimage && preimageText.trim() === '')}>
+              {busy ? <Loader2 className="spin" size={14} /> : null} {pending.preimage ? 'Retry sending' : 'Send with this proof'}
             </Button>
             <Button variant="ghost" size="sm" onClick={() => { setPending(undefined); setPreimageText(''); setPreimageError(''); setInvoice(null); setQrUrl(''); }} disabled={busy}>
-              Cancel this message
+              {pending.preimage ? 'Discard message' : 'Cancel this message'}
             </Button>
           </div>
         </div>
