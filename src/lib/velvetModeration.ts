@@ -46,7 +46,8 @@ export async function authHeader(signer: NostrSigner, method: string, url: strin
 }
 
 async function request<T>(signer: NostrSigner | undefined, method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
-  const url = `${MODERATION_API}${path}`;
+  // The Worker compares the signed `u` tag with its full request URL, so sign the absolute URL.
+  const url = new URL(`${MODERATION_API}${path}`, window.location.origin).toString();
   const headers: Record<string, string> = {};
   if (signer) headers.authorization = await authHeader(signer, method, url);
   if (body !== undefined) headers['content-type'] = 'application/json';
