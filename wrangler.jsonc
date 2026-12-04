@@ -12,7 +12,7 @@
     {
       "binding": "DB",
       "database_name": "velvet-moderation",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID"
+      "database_id": "ed24e879-2fb3-429e-8fde-7140b345561a"
     }
   ],
   "vars": {
