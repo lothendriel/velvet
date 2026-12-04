@@ -62,6 +62,9 @@ export const AddWalletContent = ({ alias, setAlias, connectionUri, setConnection
         value={connectionUri}
         onChange={(e) => setConnectionUri(e.target.value)}
         rows={3}
+        className="break-all"
+        spellCheck={false}
+        autoComplete="off"
       />
     </div>
   </div>
