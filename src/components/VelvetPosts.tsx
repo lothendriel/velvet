@@ -30,6 +30,7 @@ import {
 import { VELVET_GRANT_KIND } from '@/lib/velvetUnlock';
 import { keyFromBase64 } from '@/lib/velvetCrypto';
 import { UnlockButton, useGrantIssuer } from '@/components/VelvetUnlock';
+import { BlossomServerEditor } from '@/components/BlossomServerEditor';
 
 const MAX_BODY = 5000;
 
@@ -400,7 +401,7 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
               </div>
             </PopoverContent>
           </Popover>
-          <button type="button" className="icon-button" aria-label="Add photo or video" title="Add photo or video" disabled={!user || isUploading} onClick={() => fileInputRef.current?.click()}>
+          <button type="button" className="icon-button" aria-label="Add photo or video" title="Some media servers prohibit adult content, and any server can remove files. Keep your own copy." disabled={!user || isUploading} onClick={() => fileInputRef.current?.click()}>
             <ImagePlus size={18} />
           </button>
           <input ref={fileInputRef} className="visually-hidden" type="file" accept="image/*,video/*" aria-label="Choose post media" onChange={(event) => { const file = event.target.files?.[0]; if (file) void addMedia(file); }} />
@@ -432,6 +433,11 @@ function VelvetPostComposer({ pubkey }: { pubkey: string }) {
           ? 'Every Velvet post is marked 18+ and its media is blurred until a viewer chooses to see it. Free text and media are public Nostr content.'
           : 'Every Velvet post is marked 18+. Locked text and media are encrypted with a per-post key, which only paying fans receive. Only the price is public.'}
       </p>
+      {media.length > 0 && (
+        <p className="velvet-server-warning" role="note">
+          Your media is uploaded to the servers in your Media servers list. Some servers prohibit adult content and can remove files, so keep your own copy.
+        </p>
+      )}
       {message && <p className="error-message" role="alert">{message}</p>}
       <div className="velvet-composer-actions">
         <button className="primary-button" disabled={!canPublish} onClick={() => void submit()}>
@@ -459,6 +465,7 @@ export function VelvetPostsSection({ pubkey, displayName, canPost }: { pubkey: s
       <div className="profile-section-heading">
         <div><span className="eyebrow">POSTS</span><h2>From {displayName}</h2></div>
       </div>
+      {isAuthor && canPost && <BlossomServerEditor />}
       {isAuthor && canPost && <VelvetPostComposer pubkey={pubkey} />}
       {postsQuery.isPending ? <div className="profile-card-skeleton" /> : postsQuery.data && postsQuery.data.length > 0 ? (
         <div className="creator-post-list">

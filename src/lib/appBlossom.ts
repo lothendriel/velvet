@@ -35,32 +35,22 @@ export const APP_BLOSSOM_SERVERS: BlossomServerMetadata = {
 };
 
 /**
- * Get the effective Blossom server list based on user settings.
+ * Get the Blossom servers to upload to.
  *
- * - If `useAppBlossomServers` is true, merges app servers with user servers (deduped,
- *   app servers first per BUD-03's "most trusted first" ordering).
- * - If `useAppBlossomServers` is false, returns only the user's servers (deduped).
+ * The creator's own kind 10063 list (BUD-03) comes first, in the order they chose.
+ * The app defaults are used only when the creator has no servers listed, so a
+ * creator who removes a default is not uploading to it. `useAppBlossomServers` is
+ * kept for compatibility, but Velvet always passes false, so uploads follow the
+ * creator's list.
  */
 export function getEffectiveBlossomServers(
   userMeta: BlossomServerMetadata,
   useAppBlossomServers: boolean,
 ): string[] {
-  if (!useAppBlossomServers) {
+  if (userMeta.servers.length > 0) {
     return deduplicateServers(userMeta.servers);
   }
-
-  const seen = new Set<string>();
-  const merged: string[] = [];
-
-  for (const url of [...APP_BLOSSOM_SERVERS.servers, ...userMeta.servers]) {
-    const normalized = normalizeUrl(url);
-    if (!seen.has(normalized)) {
-      seen.add(normalized);
-      merged.push(url);
-    }
-  }
-
-  return merged;
+  return useAppBlossomServers ? deduplicateServers(APP_BLOSSOM_SERVERS.servers) : [];
 }
 
 /** Deduplicate servers by normalized URL, preserving order. */

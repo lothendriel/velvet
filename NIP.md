@@ -63,3 +63,11 @@ Velvet only grants access to a fan after a receipt like this exists. A post's co
 
 - A grant can only be issued by the creator's client, which holds the vault. A fan's unlock completes when the creator's client is online and sees the receipt.
 - A fan who has the content key can keep it or share it. Revoking access does not remove past access.
+
+## Media servers (standard kind 10063, not a Velvet kind)
+
+Creators choose their media servers with the standard BUD-03 user server list, kind `10063`. Velvet does not define its own schema for it.
+
+- Replaceable event with empty `content`, and one `server` tag per server, most trusted first. Each server is an `https://` base URL.
+- Uploads go to the first server in the list. The app's default servers are used only when the creator has no list.
+- Velvet shows a warning on upload that some servers prohibit adult content and any server can remove files.
