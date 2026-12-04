@@ -20,10 +20,14 @@ export interface NWCInfo {
   notifications?: string[];
 }
 
-export function useNWCInternal() {
+/**
+ * NWC wallet state for one account. `scope` is the logged-in pubkey (or "anon" when logged out),
+ * so each account keeps its own wallets on the same device.
+ */
+export function useNWCInternal(scope: string) {
   const { toast } = useToast();
-  const [connections, setConnections] = useLocalStorage<NWCConnection[]>('nwc-connections', []);
-  const [activeConnection, setActiveConnection] = useLocalStorage<string | null>('nwc-active-connection', null);
+  const [connections, setConnections] = useLocalStorage<NWCConnection[]>(`nwc-connections:${scope}`, []);
+  const [activeConnection, setActiveConnection] = useLocalStorage<string | null>(`nwc-active-connection:${scope}`, null);
   const [connectionInfo, setConnectionInfo] = useState<Record<string, NWCInfo>>({});
 
   // Add new connection

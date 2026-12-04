@@ -3,6 +3,7 @@ import { createContext } from 'react';
 import { useNWCInternal } from '@/hooks/useNWC';
 
 type NWCContextType = ReturnType<typeof useNWCInternal>;
+export type { NWCContextType };
 
 export const NWCContext = createContext<NWCContextType | null>(null);
 

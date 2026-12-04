@@ -139,6 +139,9 @@ export const WalletContent = ({
     <Separator />
     {/* NWC Management */}
     <div className="space-y-4">
+      <p className="text-sm font-bold text-lime-400" data-testid="nwc-recommendation">
+        NWC is the best option for paying on Velvet.
+      </p>
       <div className="flex items-center justify-between">
         <h3 className="font-medium">Nostr Wallet Connect</h3>
         <Button size="sm" variant="outline" onClick={() => setAddDialogOpen(true)}>
