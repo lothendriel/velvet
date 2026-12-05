@@ -62,8 +62,10 @@ async function verifyMessages(
   rumors: ChatRumor[],
   signal: AbortSignal,
   now: number,
+  priceEvents?: NostrEvent[],
 ): Promise<{ visible: ChatRumor[]; unverified: number }> {
-  const events = await nostr.query([{ kinds: [VELVET_MESSAGE_PRICE_KIND], authors: [me], '#d': [VELVET_MESSAGE_PRICE_D], limit: 1 }], { signal });
+  // The price can be read while the messages load. Only fetch it here if the caller did not start it.
+  const events = priceEvents ?? await nostr.query([{ kinds: [VELVET_MESSAGE_PRICE_KIND], authors: [me], '#d': [VELVET_MESSAGE_PRICE_D], limit: 1 }], { signal });
   const priceSats = parseMessagePrice(events[0], me);
   if (!priceSats) return { visible: rumors, unverified: 0 };
 
@@ -145,6 +147,8 @@ async function makeBlockChecker(
 const WRAP_PAGE = 200;
 /** Most pages read in one refresh, so a relay that keeps returning data cannot stall the page. */
 const WRAP_MAX_PAGES = 10;
+/** How many gift wraps are decrypted at once. Each wrap is independent, so they can run in parallel. */
+const DECRYPT_BATCH = 20;
 
 /**
  * Read every gift wrap addressed to a pubkey, one page at a time, newest first. Wrap timestamps are
@@ -303,13 +307,19 @@ export function useVelvetInbox() {
       if (!user?.signer.nip44) return { threads: [], unverified: 0 };
       // Gift wraps addressed to the user: incoming messages. Paged, so a busy inbox is not cut off.
       // Our own copies of sent messages are wrapped to ourselves, so they also carry our pubkey in #p.
-      const incoming = await queryAllWraps(nostr, user.pubkey, signal);
+      // The wraps and the creator's price are independent, so they load at the same time.
+      const [incoming, priceEvents] = await Promise.all([
+        queryAllWraps(nostr, user.pubkey, signal),
+        nostr.query([{ kinds: [VELVET_MESSAGE_PRICE_KIND], authors: [user.pubkey], '#d': [VELVET_MESSAGE_PRICE_D], limit: 1 }], { signal }),
+      ]);
+      // Decrypt in parallel batches. Each wrap is independent, so one slow decrypt no longer waits for the rest.
       const rumors: ChatRumor[] = [];
-      for (const wrap of incoming) {
-        const rumor = await unwrapMessage(user.signer, wrap);
-        if (rumor) rumors.push(rumor);
+      for (let start = 0; start < incoming.length; start += DECRYPT_BATCH) {
+        const batch = incoming.slice(start, start + DECRYPT_BATCH);
+        const results = await Promise.all(batch.map((wrap) => unwrapMessage(user.signer, wrap)));
+        for (const rumor of results) if (rumor) rumors.push(rumor);
       }
-      const { visible: verified, unverified } = await verifyMessages(nostr, user.pubkey, rumors, signal, Math.floor(Date.now() / 1000));
+      const { visible: verified, unverified } = await verifyMessages(nostr, user.pubkey, rumors, signal, Math.floor(Date.now() / 1000), priceEvents);
 
       const byPeer = new Map<string, ChatRumor[]>();
       for (const rumor of verified) {
@@ -320,11 +330,58 @@ export function useVelvetInbox() {
         peer,
         messages: messages.sort((a, b) => a.created_at - b.created_at),
       })).sort((a, b) => (b.messages.at(-1)?.created_at ?? 0) - (a.messages.at(-1)?.created_at ?? 0));
-      return { threads, unverified };
+      const result = { threads, unverified };
+      writeInboxCache(user.pubkey, result);
+      return result;
     },
     enabled: Boolean(user),
     staleTime: 15_000,
+    // Show the last saved inbox straight away, so the page is not blank while the relays answer.
+    initialData: () => (user ? readInboxCache(user.pubkey) : undefined),
+    initialDataUpdatedAt: () => (user ? readInboxCacheTime(user.pubkey) : undefined),
   });
+}
+
+/** Inbox results saved on this device for fast display. The live query still runs and replaces them. */
+interface InboxCache {
+  savedAt: number;
+  threads: Thread[];
+  unverified: number;
+}
+
+function inboxCacheKey(pubkey: string): string {
+  return `velvet-inbox-cache:${pubkey}`;
+}
+
+function readInboxCache(pubkey: string): { threads: Thread[]; unverified: number } | undefined {
+  try {
+    const raw = localStorage.getItem(inboxCacheKey(pubkey));
+    if (!raw) return undefined;
+    const cached = JSON.parse(raw) as InboxCache;
+    if (!Array.isArray(cached.threads)) return undefined;
+    return { threads: cached.threads, unverified: cached.unverified ?? 0 };
+  } catch {
+    return undefined;
+  }
+}
+
+function readInboxCacheTime(pubkey: string): number | undefined {
+  try {
+    const raw = localStorage.getItem(inboxCacheKey(pubkey));
+    if (!raw) return undefined;
+    return (JSON.parse(raw) as InboxCache).savedAt;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeInboxCache(pubkey: string, result: { threads: Thread[]; unverified: number }): void {
+  try {
+    const entry: InboxCache = { savedAt: Date.now(), threads: result.threads, unverified: result.unverified };
+    localStorage.setItem(inboxCacheKey(pubkey), JSON.stringify(entry));
+  } catch {
+    // Storage can be full or unavailable. The inbox still works without the cache.
+  }
 }
 
 /**
