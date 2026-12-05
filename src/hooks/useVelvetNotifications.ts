@@ -21,6 +21,22 @@ export function notificationSeenKey(pubkey: string): string {
   return `velvet-notifications-seen:${pubkey}`;
 }
 
+/** The moment (unix seconds) up to which the account cleared its bell list, stored on this device. */
+export function notificationClearedKey(pubkey: string): string {
+  return `velvet-notifications-cleared:${pubkey}`;
+}
+
+/** Reads the cleared time. Notifications at or before it are hidden from the list. */
+export function readNotificationClearedAt(pubkey: string): number {
+  if (!pubkey) return 0;
+  try {
+    const raw = localStorage.getItem(notificationClearedKey(pubkey));
+    return raw ? Number(JSON.parse(raw)) || 0 : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /** Reads the saved time directly, so opening the bell updates the count straight away. */
 export function readNotificationSeenAt(pubkey: string): number {
   if (!pubkey) return 0;
@@ -83,6 +99,15 @@ export function useVelvetNotifications() {
     .sort((a, b) => b.createdAt - a.createdAt);
 
   return { notifications, isPending: favoritesQuery.isPending || postsQuery.isPending };
+}
+
+/**
+ * Notifications still listed in the bell: the ones newer than the last clear.
+ * Clearing hides older items from the list on this device. Nothing is deleted from relays.
+ */
+export function listedNotifications(notifications: VelvetNotification[], clearedAt: number): VelvetNotification[] {
+  if (!clearedAt) return notifications;
+  return notifications.filter((item) => item.createdAt > clearedAt);
 }
 
 /** Notifications newer than the last time the bell was opened. */
