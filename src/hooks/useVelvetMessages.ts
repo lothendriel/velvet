@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNostr } from '@nostrify/react';
 import type { NostrEvent } from '@nostrify/nostrify';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
+import { useApprovedCreators } from '@/hooks/useApprovedCreators';
 import { useNostrPublish } from '@/hooks/useNostrPublish';
 import { decodeBolt11, invoiceCommitsTo } from '@/lib/bolt11';
 import { resolveLnurlPay } from '@/lib/lnurlPay';
@@ -22,10 +23,16 @@ import {
   type PaidBlock,
 } from '@/lib/velvetMessages';
 
-/** A creator's message price, in sats. undefined means messages are free or unset. */
+/**
+ * A creator's message price, in sats. undefined means messages are free or unset.
+ * Only a moderator-approved creator can charge. A creator who has opted out is treated as unpriced,
+ * so fans are not charged, even if an old price event is still on the relays.
+ */
 export function useMessagePrice(creatorPubkey: string | undefined) {
   const { nostr } = useNostr();
-  return useQuery({
+  const approved = useApprovedCreators();
+  const isApproved = Boolean(creatorPubkey && approved.data?.has(creatorPubkey));
+  const priceQuery = useQuery({
     queryKey: ['velvet-message-price', creatorPubkey ?? ''],
     queryFn: async ({ signal }) => {
       if (!creatorPubkey) return undefined;
@@ -37,6 +44,11 @@ export function useMessagePrice(creatorPubkey: string | undefined) {
     enabled: Boolean(creatorPubkey),
     staleTime: 60_000,
   });
+  // Wait for the approval list before deciding, so an approved creator is never shown as free while it loads.
+  if (approved.isSuccess && !isApproved) {
+    return { ...priceQuery, data: undefined, isSuccess: true, isPending: false } as typeof priceQuery;
+  }
+  return priceQuery;
 }
 
 /** The creator sets or changes their own message price. Publishes a kind 30078 event. */
