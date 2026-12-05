@@ -23,6 +23,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import {
   MAX_PRICE_SATS,
   VELVET_POST_KIND,
@@ -163,17 +164,45 @@ export function useVelvetFeed() {
   });
 }
 
+/**
+ * Full-size view of one unlocked image. Opens from a revealed thumbnail. Only https URLs are shown.
+ */
+function Lightbox({ src, onClose }: { src?: string; onClose: () => void }) {
+  const safe = src?.startsWith('https://') ? src : undefined;
+  return (
+    <Dialog open={Boolean(safe)} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[95dvh] max-w-[95vw] border-0 bg-transparent p-0 shadow-none sm:max-w-[95vw]">
+        <DialogTitle className="sr-only">Image</DialogTitle>
+        {safe && <img src={safe} alt="" referrerPolicy="no-referrer" className="mx-auto max-h-[92dvh] w-auto max-w-full rounded-lg object-contain" />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** Media is blurred by default because every Velvet post is NSFW. */
 function MediaGrid({ media }: { media: VelvetMedia[] }) {
   const [revealed, setRevealed] = useState(false);
+  const [openImage, setOpenImage] = useState<string | undefined>();
   if (media.length === 0) return null;
   return (
     <div className="velvet-media-wrap">
       <div className={`velvet-media-grid ${revealed ? '' : 'velvet-media-blurred'}`} aria-hidden={!revealed}>
         {media.map((item) => item.mime?.startsWith('video/')
           ? <video key={item.url} src={item.url} controls={revealed} preload="metadata" className="velvet-media-item" />
-          : <img key={item.url} src={item.url} alt="" loading="lazy" referrerPolicy="no-referrer" className="velvet-media-item" />)}
+          : (
+            <button
+              key={item.url}
+              type="button"
+              disabled={!revealed}
+              onClick={() => setOpenImage(item.url)}
+              className="cursor-zoom-in rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default"
+              aria-label="Open image"
+            >
+              <img src={item.url} alt="" loading="lazy" referrerPolicy="no-referrer" className="velvet-media-item" />
+            </button>
+          ))}
       </div>
+      <Lightbox src={openImage} onClose={() => setOpenImage(undefined)} />
       {!revealed && (
         <button type="button" className="velvet-reveal" onClick={() => setRevealed(true)}>
           <Eye size={15} /> Show adult media
