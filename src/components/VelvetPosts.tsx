@@ -179,6 +179,45 @@ function Lightbox({ src, onClose }: { src?: string; onClose: () => void }) {
   );
 }
 
+/**
+ * Photos and videos as a grid of thumbnails, one tile per post. Every tile is blurred until the viewer
+ * reveals it, as in the posts. Images open in the lightbox, and videos play in place.
+ */
+function VelvetMediaTiles({ posts }: { posts: VelvetPost[] }) {
+  const [revealed, setRevealed] = useState(false);
+  const [openImage, setOpenImage] = useState<string | undefined>();
+  const tiles = posts
+    .map((post) => ({ post, item: post.media?.[0] }))
+    .filter((tile): tile is { post: VelvetPost; item: VelvetMedia } => Boolean(tile.item?.url?.startsWith('https://')));
+  if (tiles.length === 0) return null;
+  return (
+    <div className="velvet-media-wrap mb-4">
+      <div className={`velvet-tile-grid ${revealed ? '' : 'velvet-media-blurred'}`} aria-hidden={!revealed}>
+        {tiles.map(({ post, item }) => item.mime?.startsWith('video/')
+          ? <video key={post.event.id} src={item.url} controls={revealed} preload="metadata" className="velvet-tile" />
+          : (
+            <button
+              key={post.event.id}
+              type="button"
+              disabled={!revealed}
+              onClick={() => setOpenImage(item.url)}
+              className="velvet-tile cursor-zoom-in focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default"
+              aria-label={post.title ? `Open ${post.title}` : 'Open image'}
+            >
+              <img src={item.url} alt="" loading="lazy" referrerPolicy="no-referrer" />
+            </button>
+          ))}
+      </div>
+      {!revealed && (
+        <button type="button" className="velvet-reveal" onClick={() => setRevealed(true)}>
+          <Eye size={15} /> Show adult media
+        </button>
+      )}
+      <Lightbox src={openImage} onClose={() => setOpenImage(undefined)} />
+    </div>
+  );
+}
+
 /** Media is blurred by default because every Velvet post is NSFW. */
 function MediaGrid({ media }: { media: VelvetMedia[] }) {
   const [revealed, setRevealed] = useState(false);
@@ -663,9 +702,12 @@ export function VelvetPostsSection({ pubkey, displayName, canPost, section = 'po
       {isAuthor && canPost && <VelvetPostComposer key={section} pubkey={pubkey} section={section} />}
       {isAuthor && canPost && section === 'posts' && <p className="velvet-composer-note">Media servers are managed in <Link to="/settings">Settings</Link>.</p>}
       {postsQuery.isPending ? <div className="profile-card-skeleton" /> : posts.length > 0 ? (
-        <div className="creator-post-list">
-          {posts.map((post) => <VelvetPostCard key={post.event.id} post={post} />)}
-        </div>
+        <>
+          {section !== 'posts' && <VelvetMediaTiles posts={posts} />}
+          <div className="creator-post-list">
+            {posts.map((post) => <VelvetPostCard key={post.event.id} post={post} />)}
+          </div>
+        </>
       ) : (
         <div className="profile-empty">{emptyIcon}<strong>{section === 'posts' ? 'No posts yet' : `No ${copy.noun}s yet`}</strong><span>{isAuthor ? (section === 'posts' ? 'Publish a free or locked post above.' : `Add a ${copy.noun} above. Set it free or locked with a price.`) : section === 'posts' ? 'Posts from this creator will appear here.' : `${heading.title} from this creator will appear here.`}</span></div>
       )}

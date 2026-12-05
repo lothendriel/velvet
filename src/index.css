@@ -660,6 +660,13 @@
 .velvet-reveal:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
 .velvet-media-grid { overflow:hidden; border-radius:8px; }
 
+/* Thumbnail grid for the Photos and Videos sections: 2 columns on phones, more on wider screens. */
+.velvet-tile-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+@media (min-width:640px) { .velvet-tile-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media (min-width:1024px) { .velvet-tile-grid { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+.velvet-tile { display:block; width:100%; aspect-ratio:1 / 1; padding:0; border:0; border-radius:8px; overflow:hidden; background:var(--border); }
+.velvet-tile img, .velvet-tile video { width:100%; height:100%; object-fit:cover; display:block; }
+
 /* Media servers */
 .velvet-server-editor { display:flex; flex-direction:column; gap:12px; padding:18px; margin-bottom:14px; border:1px solid var(--border); border-radius:11px; }
 .velvet-server-head { display:flex; gap:10px; align-items:flex-start; }
