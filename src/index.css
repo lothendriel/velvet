@@ -727,3 +727,19 @@
 .velvet-report-reasons legend { font-size:12px; font-weight:600; color:var(--foreground); margin-bottom:6px; }
 .velvet-report-option { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--foreground); cursor:pointer; }
 .velvet-npub-form { display:flex; flex-direction:column; gap:10px; margin:14px 0 0; padding:16px; border:1px solid var(--border); border-radius:11px; } .velvet-npub-form .velvet-field input { font-family:ui-monospace,monospace; }
+
+/* Photo and video card grid on creator pages: small cards, 2 to 4 per row. */
+.velvet-card-grid { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+@media (min-width:640px) { .velvet-card-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media (min-width:1024px) { .velvet-card-grid { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+.velvet-card { display:flex; flex-direction:column; overflow:hidden; border:1px solid var(--border); border-radius:12px; background:var(--card); }
+.velvet-card-media { position:relative; aspect-ratio:1 / 1; background:var(--border); }
+.velvet-card-media > div { width:100%; height:100%; }
+.velvet-card-img { width:100%; height:100%; object-fit:cover; display:block; }
+.velvet-card-img-button { display:block; width:100%; height:100%; padding:0; border:0; background:none; }
+.velvet-card-locked { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; width:100%; height:100%; color:var(--muted-foreground); font-size:12px; }
+.velvet-card-locked strong { color:var(--foreground); }
+.velvet-card-reveal { position:absolute; left:50%; bottom:8px; transform:translateX(-50%); margin:0; }
+.velvet-card-body { display:flex; flex-direction:column; gap:6px; padding:10px; }
+.velvet-card-title { font-size:13px; font-weight:600; color:var(--foreground); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.velvet-card-meta { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }

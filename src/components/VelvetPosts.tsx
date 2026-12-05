@@ -180,43 +180,68 @@ function Lightbox({ src, onClose }: { src?: string; onClose: () => void }) {
 }
 
 /**
- * Photos and videos as a grid of thumbnails, one tile per post. Every tile is blurred until the viewer
- * reveals it, as in the posts. Images open in the lightbox, and videos play in place.
+ * Photos and videos on a creator page, as one grid of small cards. Each card is one post:
+ * a free card shows its media (images open in the lightbox), and a locked card shows the lock
+ * panel with the existing unlock button. Full post details and reactions stay on the post cards.
  */
-function VelvetMediaTiles({ posts }: { posts: VelvetPost[] }) {
-  const [revealed, setRevealed] = useState(false);
-  const [openImage, setOpenImage] = useState<string | undefined>();
-  const tiles = posts
-    .map((post) => ({ post, item: post.media?.[0] }))
-    .filter((tile): tile is { post: VelvetPost; item: VelvetMedia } => Boolean(tile.item?.url?.startsWith('https://')));
-  if (tiles.length === 0) return null;
+function VelvetMediaCards({ posts }: { posts: VelvetPost[] }) {
   return (
-    <div className="velvet-media-wrap mb-4">
-      <div className={`velvet-tile-grid ${revealed ? '' : 'velvet-media-blurred'}`} aria-hidden={!revealed}>
-        {tiles.map(({ post, item }) => item.mime?.startsWith('video/')
-          ? <video key={post.event.id} src={item.url} controls={revealed} preload="metadata" className="velvet-tile" />
-          : (
-            <button
-              key={post.event.id}
-              type="button"
-              disabled={!revealed}
-              onClick={() => setOpenImage(item.url)}
-              className="velvet-tile cursor-zoom-in focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default"
-              aria-label={post.title ? `Open ${post.title}` : 'Open image'}
-            >
-              <img src={item.url} alt="" loading="lazy" referrerPolicy="no-referrer" />
-            </button>
-          ))}
-      </div>
-      {!revealed && (
-        <button type="button" className="velvet-reveal" onClick={() => setRevealed(true)}>
-          <Eye size={15} /> Show adult media
-        </button>
-      )}
-      <Lightbox src={openImage} onClose={() => setOpenImage(undefined)} />
-    </div>
+    <ul className="velvet-card-grid" aria-label="Media">
+      {posts.map((post) => <li key={post.event.id}><VelvetMediaCard post={post} /></li>)}
+    </ul>
   );
 }
+
+function VelvetMediaCard({ post }: { post: VelvetPost }) {
+  const [revealed, setRevealed] = useState(false);
+  const [openImage, setOpenImage] = useState<string | undefined>();
+  const unlocked = post.body !== undefined || post.access === 'free';
+  const item = post.media?.find((entry) => entry.url.startsWith('https://'));
+  const isVideo = Boolean(item?.mime?.startsWith('video/'));
+  const isLocked = post.access === 'locked' && !unlocked;
+
+  return (
+    <article className="velvet-card">
+      <div className="velvet-card-media">
+        {isLocked ? (
+          <div className="velvet-card-locked">
+            <LockKeyhole size={18} />
+            <strong>{post.priceSats?.toLocaleString()} sats</strong>
+          </div>
+        ) : item ? (
+          <>
+            <div className={revealed ? '' : 'velvet-media-blurred'} aria-hidden={!revealed}>
+              {isVideo
+                ? <video src={item.url} controls={revealed} preload="metadata" className="velvet-card-img" />
+                : (
+                  <button type="button" disabled={!revealed} onClick={() => setOpenImage(item.url)} className="velvet-card-img-button cursor-zoom-in disabled:cursor-default" aria-label={post.title ? `Open ${post.title}` : 'Open image'}>
+                    <img src={item.url} alt="" loading="lazy" referrerPolicy="no-referrer" className="velvet-card-img" />
+                  </button>
+                )}
+            </div>
+            {!revealed && (
+              <button type="button" className="velvet-reveal velvet-card-reveal" onClick={() => setRevealed(true)}>
+                <Eye size={14} /> Show
+              </button>
+            )}
+          </>
+        ) : (
+          <div className="velvet-card-locked"><Image size={18} /></div>
+        )}
+      </div>
+      <div className="velvet-card-body">
+        <span className="velvet-card-title">{post.title || (post.section === 'photos' ? 'Photo' : 'Video')}</span>
+        <span className="velvet-card-meta">
+          <span className="velvet-post-badge velvet-post-badge-nsfw">18+</span>
+          {post.access === 'free' ? <span className="velvet-post-badge velvet-post-badge-free">Free</span> : <span className="velvet-post-badge velvet-post-badge-locked"><LockKeyhole size={11} /> {post.priceSats?.toLocaleString()} sats</span>}
+        </span>
+        {isLocked && <UnlockButton post={post} />}
+      </div>
+      <Lightbox src={openImage} onClose={() => setOpenImage(undefined)} />
+    </article>
+  );
+}
+
 
 /** Media is blurred by default because every Velvet post is NSFW. */
 function MediaGrid({ media }: { media: VelvetMedia[] }) {
@@ -703,10 +728,9 @@ export function VelvetPostsSection({ pubkey, displayName, canPost, section = 'po
       {isAuthor && canPost && section === 'posts' && <p className="velvet-composer-note">Media servers are managed in <Link to="/settings">Settings</Link>.</p>}
       {postsQuery.isPending ? <div className="profile-card-skeleton" /> : posts.length > 0 ? (
         <>
-          {section !== 'posts' && <VelvetMediaTiles posts={posts} />}
-          <div className="creator-post-list">
-            {posts.map((post) => <VelvetPostCard key={post.event.id} post={post} />)}
-          </div>
+          {section === 'posts'
+            ? <div className="creator-post-list">{posts.map((post) => <VelvetPostCard key={post.event.id} post={post} />)}</div>
+            : <VelvetMediaCards posts={posts} />}
         </>
       ) : (
         <div className="profile-empty">{emptyIcon}<strong>{section === 'posts' ? 'No posts yet' : `No ${copy.noun}s yet`}</strong><span>{isAuthor ? (section === 'posts' ? 'Publish a free or locked post above.' : `Add a ${copy.noun} above. Set it free or locked with a price.`) : section === 'posts' ? 'Posts from this creator will appear here.' : `${heading.title} from this creator will appear here.`}</span></div>
